@@ -1,7 +1,7 @@
 /* Cozy Cuentas · service worker
    Permite instalar la app y usarla sin conexión.
    Estrategia: primero la red (para recibir siempre la última versión) y, si no hay conexión, la copia guardada. */
-const CACHE = "cozy-cuentas-v5";
+const CACHE = "cozy-cuentas-v6";
 const SHELL = [
   "./", "./index.html", "./styles.css", "./data.js", "./app.js", "./food.js",
   "./manifest.json", "./icon.svg", "./icons/icon-192.png", "./icons/icon-512.png",

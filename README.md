@@ -1,4 +1,4 @@
-# 🐷 Cozy Cuentas · alfa 0.3
+# 🐷 Cozy Cuentas · alfa 0.4
 
 App web personal (mobile-first) para organizar el día a día: dinero, dieta y compra. Diseño cozy con colores suaves, con **modo claro, oscuro o automático**.
 
@@ -38,7 +38,11 @@ Se abre a pantalla completa como una app y funciona sin conexión.
 - Ahorro del mes y del año en Inicio (cantidad y % de tus ingresos), y ahorro anual + ahorro medio mensual en Balance.
 
 **Compra**
-- Lista de la compra automática desde la dieta, **sin cantidades**, ordenada por pasillos, para compra semanal o quincenal. Se pueden añadir productos sueltos.
+- Lista de la compra automática desde la dieta, ordenada por pasillos. Eliges si compras **1 vez por semana, 2 veces por semana** (lunes–jueves / viernes–domingo) **o cada 2 semanas**, y la lista cubre lo que comes en ese periodo.
+- **Consumo de cada producto**: "½ cebolla en 6 comidas → 3 ud", "en 8 comidas → 1,4 kg".
+- **Cómo lo compras** (📦): malla de 3 kg, paquete de 1 kg, pack de 3 latas, unidad… La lista redondea a envases enteros y puedes subir o bajar con − / +.
+- **Despensa**: indica lo que tienes en casa. Al pulsar *✅ Compra hecha* lo que sobra se guarda y se descuenta en la siguiente (si compras 2 kg de pasta y comes 1,4 kg, la próxima vez solo te pide 1 paquete).
+- Se pueden añadir productos sueltos.
 - **Mis productos**: tus productos con su precio en cada supermercado y su formato (1 kg, 500 g, 6 ud…). Compara el precio por kilo/litro aunque cada súper lo venda distinto.
 - **Tickets**: escríbelos o pega el ticket digital de tu súper. Actualizan los precios y pueden apuntar el gasto solo.
 - **Optimización**: coste estimado de la lista, mejor tienda y si compensa combinar dos tiendas.

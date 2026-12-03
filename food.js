@@ -373,6 +373,9 @@ function convertQty(qty, from, to, name) {
   if (MASS[from] && MASS[to]) return (qty * MASS[from]) / MASS[to];
   if (VOL[from] && VOL[to]) return (qty * VOL[from]) / VOL[to];
   if (SAME_COUNT.includes(from) && SAME_COUNT.includes(to)) return qty;
+  // Dos unidades sueltas distintas (rebanadas ↔ barras) no se pueden comparar: 1 "ud" de pan no es una rebanada
+  const isCount = (u) => !MASS[u] && !VOL[u];
+  if (isCount(from) && isCount(to)) return null;
   const g = gramsOf(qty, from, name), per = gramsOf(1, to, name);
   return g != null && per ? g / per : null;
 }
