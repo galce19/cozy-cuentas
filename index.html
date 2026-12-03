@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#FBF5EC" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>Cozy Cuentas</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <script>
+    // Aplica el tema antes de pintar (evita el destello claro al abrir en modo oscuro)
+    (function () {
+      var t = "auto";
+      try { t = (JSON.parse(localStorage.getItem("cozy-cuentas-v1")) || {}).theme || "auto"; } catch (e) {}
+      var dark = t === "dark" || (t === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-view="home">
+  <div class="app">
+    <!-- Cabecera -->
+    <header class="topbar">
+      <button class="profile-chip" id="profileChip" aria-label="Mi perfil">
+        <span class="profile-emoji" id="profileEmoji">🐻</span>
+        <span class="profile-name" id="profileName">Yo</span>
+      </button>
+      <div class="month-switch">
+        <button class="icon-btn" id="prevMonth" aria-label="Mes anterior">‹</button>
+        <span id="monthLabel">Mes</span>
+        <button class="icon-btn" id="nextMonth" aria-label="Mes siguiente">›</button>
+      </div>
+      <button class="icon-btn gear" data-goto="settings" aria-label="Ajustes">⚙︎</button>
+    </header>
+
+    <main>
+      <!-- INICIO -->
+      <section class="view active" id="view-home">
+        <div class="card balance-card">
+          <p class="muted small">Balance del mes</p>
+          <p class="balance" id="balance">0,00 €</p>
+          <div class="split">
+            <div class="pill income">
+              <span class="pill-icon">↓</span>
+              <div><p class="small">Ingresos</p><p class="strong" id="sumIncome">0 €</p></div>
+            </div>
+            <div class="pill expense">
+              <span class="pill-icon">↑</span>
+              <div><p class="small">Gastos</p><p class="strong" id="sumExpense">0 €</p></div>
+            </div>
+          </div>
+          <div class="progress-wrap" id="progressWrap">
+            <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+            <p class="small muted" id="progressText"></p>
+          </div>
+          <div class="savings" id="savingsRow" data-goto="balance" role="button"></div>
+          <p class="forecast small" id="forecastText" hidden></p>
+        </div>
+
+        <div class="card" id="todayCard" hidden>
+          <div class="card-head">
+            <h2>🍽️ Hoy comes</h2>
+            <button class="link-btn" data-goto="diet">Ver dieta</button>
+          </div>
+          <div id="todayMeals"></div>
+        </div>
+
+        <div class="card" id="debtsCard" hidden>
+          <div class="card-head">
+            <h2>🤝 Cuentas pendientes</h2>
+          </div>
+          <div id="debtsList"></div>
+        </div>
+
+        <div class="card" id="upcomingCard">
+          <div class="card-head">
+            <h2>🔁 Próximos periódicos</h2>
+            <button class="link-btn" id="newRecurringBtn">＋ Nuevo</button>
+          </div>
+          <div id="upcomingList"></div>
+        </div>
+
+        <div class="section-head">
+          <h2>Últimos movimientos</h2>
+          <button class="link-btn" data-goto="list">Ver todo</button>
+        </div>
+        <div id="recentList" class="tx-list"></div>
+
+        <div class="card mt">
+          <h2>Gastos por categoría</h2>
+          <div id="donutWrap" class="donut-wrap"></div>
+          <div id="catBars"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Últimos 6 meses</h2>
+            <button class="link-btn" data-goto="balance">Balance anual →</button>
+          </div>
+          <div id="monthsChart" class="months-chart"></div>
+          <div class="legend">
+            <span><i class="dot income-bg"></i>Ingresos</span>
+            <span><i class="dot expense-bg"></i>Gastos</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- MOVIMIENTOS -->
+      <section class="view" id="view-list">
+        <div class="segmented" id="filterSeg">
+          <button class="seg active" data-filter="all">Todo</button>
+          <button class="seg" data-filter="income">Ingresos</button>
+          <button class="seg" data-filter="expense">Gastos</button>
+        </div>
+        <input class="search" id="searchInput" type="search" placeholder="🔍  Buscar…" />
+        <button class="btn soft full balance-link" data-goto="balance">📅 Ver balance por meses y años</button>
+        <div id="fullList"></div>
+      </section>
+
+      <!-- BALANCE -->
+      <section class="view" id="view-balance">
+        <div class="year-switch">
+          <button class="icon-btn" id="prevYear" aria-label="Año anterior">‹</button>
+          <span id="yearLabel">2026</span>
+          <button class="icon-btn" id="nextYear" aria-label="Año siguiente">›</button>
+        </div>
+        <div class="card balance-card" id="yearSummary"></div>
+        <div class="card">
+          <h2>Balance de cada mes</h2>
+          <div class="div-chart" id="yearChart"></div>
+          <div class="legend">
+            <span><i class="dot income-bg"></i>Positivo (ahorras)</span>
+            <span><i class="dot expense-bg"></i>Negativo</span>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Mes a mes</h2>
+          <div id="monthTable"></div>
+        </div>
+        <div class="card">
+          <h2>Por años</h2>
+          <div id="yearsTable"></div>
+        </div>
+      </section>
+
+      <!-- DIETA -->
+      <section class="view" id="view-diet">
+        <div id="dietEmpty" hidden>
+          <div class="empty">
+            <span class="big">🥗</span>
+            <b>Todavía no tienes dieta</b><br>
+            Elige una plantilla, crea una desde cero o pega la tuya.
+          </div>
+          <button class="btn full" id="dietStartBtn">Empezar</button>
+        </div>
+        <div id="dietMain">
+          <div class="card diet-head">
+            <div class="card-head">
+              <div>
+                <p class="small muted">Dieta activa</p>
+                <h2 id="dietName" class="no-mb">—</h2>
+              </div>
+              <button class="btn soft sm" id="dietSwitchBtn">Cambiar</button>
+            </div>
+            <div class="stepper-row">
+              <span class="small">Raciones (personas que comen)</span>
+              <div class="stepper">
+                <button id="servMinus" aria-label="Menos raciones">−</button>
+                <span id="servings">1</span>
+                <button id="servPlus" aria-label="Más raciones">＋</button>
+              </div>
+            </div>
+          </div>
+          <div class="day-tabs" id="dayTabs"></div>
+          <div id="dayMeals"></div>
+          <div class="btn-row">
+            <button class="btn soft" id="dietRenameBtn">✏️ Renombrar</button>
+            <button class="btn" data-goto="shop">🧺 Lista de la compra</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMPRA -->
+      <section class="view" id="view-shop">
+        <div class="segmented" id="shopSeg">
+          <button class="seg active" data-shop="list">Lista</button>
+          <button class="seg" data-shop="prices">Productos</button>
+          <button class="seg" data-shop="tickets">Tickets</button>
+        </div>
+
+        <div class="shop-pane" id="pane-list">
+          <div class="card">
+            <div class="stepper-row">
+              <span class="small strong">Hago la compra</span>
+              <select class="input mini" id="shopMode">
+                <option value="weekly">1 vez por semana</option>
+                <option value="twice">2 veces por semana</option>
+                <option value="biweekly">Cada 2 semanas</option>
+              </select>
+            </div>
+            <div class="segmented mt-s" id="tripSeg" hidden>
+              <button class="seg active" data-trip="0">Lun → Jue</button>
+              <button class="seg" data-trip="1">Vie → Dom</button>
+            </div>
+          </div>
+          <div class="card optimize" id="optimizeCard"></div>
+          <div id="shopItems"></div>
+          <div class="add-row">
+            <input class="input" id="extraInput" list="productList" placeholder="Añadir algo más… (ej. papel de cocina)" />
+            <button class="btn" id="extraAddBtn">＋</button>
+          </div>
+          <button class="btn soft full" id="clearChecksBtn">Desmarcar todo</button>
+        </div>
+
+        <div class="shop-pane" id="pane-prices" hidden>
+          <p class="small muted pad">Crea tus productos con lo que cuestan en cada súper, aunque cada uno los venda en un formato distinto. Los tickets también los actualizan solos.</p>
+          <button class="btn full" id="addPriceBtn">＋ Nuevo producto</button>
+          <input class="search mt" id="priceSearch" type="search" placeholder="🔍  Buscar producto…" />
+          <div id="pricesList"></div>
+        </div>
+
+        <div class="shop-pane" id="pane-tickets" hidden>
+          <div class="card" id="ticketStats"></div>
+          <button class="btn full" id="addTicketBtn">＋ Añadir ticket</button>
+          <div id="ticketsList" class="mt"></div>
+        </div>
+      </section>
+
+      <!-- AJUSTES -->
+      <section class="view" id="view-settings">
+        <div class="card">
+          <h2>Mi perfil</h2>
+          <div class="profile-row" id="myProfileRow" role="button">
+            <span class="profile-emoji" id="myProfileEmoji">🐻</span>
+            <span class="grow"><span id="myProfileName">Yo</span><br><span class="small muted" id="myProfileSub">Datos, horario y alimentación</span></span>
+            <span class="edit">Editar</span>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Apariencia</h2>
+          <div class="segmented no-mb" id="themeSeg">
+            <button class="seg" data-theme-opt="light">☀️ Claro</button>
+            <button class="seg" data-theme-opt="dark">🌙 Oscuro</button>
+            <button class="seg" data-theme-opt="auto">🌗 Auto</button>
+          </div>
+          <p class="small muted mt-s">"Auto" sigue el modo de tu móvil.</p>
+        </div>
+        <div class="card">
+          <h2>Movimientos periódicos</h2>
+          <p class="small muted">Se apuntan solos cuando llega la fecha (nómina, alquiler, suscripciones…).</p>
+          <div id="recurringManage"></div>
+          <button class="btn soft full" id="addRecurringBtn">＋ Nuevo periódico</button>
+        </div>
+        <div class="card">
+          <h2>Presupuesto mensual</h2>
+          <p class="small muted">Límite de gasto para la persona activa (0 = sin límite).</p>
+          <div class="amount-row">
+            <input type="number" inputmode="decimal" min="0" step="1" id="budgetInput" class="input" placeholder="0" />
+            <button class="btn" id="saveBudget">Guardar</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Copia de seguridad</h2>
+          <p class="small muted">Los datos se guardan solo en este dispositivo. Exporta para no perderlos.</p>
+          <div class="btn-row">
+            <button class="btn soft" id="exportBtn">⬇ Exportar</button>
+            <label class="btn soft">⬆ Importar<input type="file" id="importInput" accept="application/json" hidden /></label>
+          </div>
+          <button class="btn danger-soft full" id="resetBtn">Borrar todos los datos</button>
+        </div>
+        <p class="small muted center">Cozy Cuentas · versión alfa 0.2</p>
+      </section>
+    </main>
+
+    <!-- Navegación inferior -->
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-goto="home"><span>🏡</span>Inicio</button>
+      <button class="nav-item" data-goto="list"><span>📒</span>Movimientos</button>
+      <button class="fab" id="fab" aria-label="Añadir movimiento">＋</button>
+      <button class="nav-item" data-goto="diet"><span>🥗</span>Dieta</button>
+      <button class="nav-item" data-goto="shop"><span>🧺</span>Compra</button>
+    </nav>
+  </div>
+
+  <!-- ===== Hoja: movimiento / periódico ===== -->
+  <div class="sheet-backdrop" id="txBackdrop">
+    <form class="sheet" id="txForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="txTitle">Nuevo movimiento</h2>
+      <div class="segmented type-seg">
+        <button type="button" class="seg active" data-type="expense">Gasto</button>
+        <button type="button" class="seg" data-type="income">Ingreso</button>
+      </div>
+      <label class="amount-big">
+        <input type="text" inputmode="decimal" id="txAmount" placeholder="0,00" required />
+        <span>€</span>
+      </label>
+      <p class="calc-result small center" id="calcResult">Puedes escribir operaciones: 24,50/2 · 12+8,30</p>
+      <div class="calc-keys" id="calcKeys">
+        <button type="button" data-k="+">+</button>
+        <button type="button" data-k="-">−</button>
+        <button type="button" data-k="*">×</button>
+        <button type="button" data-k="/">÷</button>
+        <button type="button" data-k="/2">½</button>
+        <button type="button" data-k="/3">⅓</button>
+        <button type="button" data-k="back">⌫</button>
+      </div>
+      <div id="splitWrap">
+        <label class="check-row">
+          <input type="checkbox" id="splitToggle" />
+          <span>👥 Gasto compartido (dividir la cuenta)</span>
+        </label>
+        <div class="split-box" id="splitBlock" hidden>
+          <div class="segmented" id="payerSeg">
+            <button type="button" class="seg active" data-payer="me">Pagué yo</button>
+            <button type="button" class="seg" data-payer="other">Pagó otra persona</button>
+          </div>
+          <div class="stepper-row">
+            <span class="small">Entre cuántas personas (contigo)</span>
+            <div class="stepper">
+              <button type="button" id="splitMinus">−</button>
+              <span id="splitN">2</span>
+              <button type="button" id="splitPlus">＋</button>
+            </div>
+          </div>
+          <input class="input" id="splitWith" list="peopleList" placeholder="¿Con quién? (ej. Laura, Pablo)" />
+          <p class="small split-summary" id="splitSummary"></p>
+        </div>
+      </div>
+      <datalist id="peopleList"></datalist>
+      <p class="label">Categoría</p>
+      <div class="cat-grid" id="catGrid"></div>
+      <label class="field">
+        <span class="label">Descripción</span>
+        <input class="input" id="txNote" maxlength="60" placeholder="Ej. café con Laura" />
+      </label>
+      <label class="field">
+        <span class="label" id="txDateLabel">Fecha</span>
+        <input class="input" type="date" id="txDate" required />
+      </label>
+      <div id="repeatBlock">
+        <label class="field">
+          <span class="label">Repetir</span>
+          <select class="input" id="txRepeat">
+            <option value="none">No se repite</option>
+            <option value="1-week">Cada semana</option>
+            <option value="2-week">Cada 2 semanas</option>
+            <option value="1-month">Cada mes</option>
+            <option value="2-month">Cada 2 meses</option>
+            <option value="3-month">Cada 3 meses</option>
+            <option value="6-month">Cada 6 meses</option>
+            <option value="1-year">Cada año</option>
+            <option value="custom">Personalizado…</option>
+          </select>
+        </label>
+        <div class="amount-row" id="customRepeat" hidden>
+          <span class="small strong self-center">Cada</span>
+          <input type="number" class="input" id="txEvery" min="1" value="1" inputmode="numeric" />
+          <select class="input" id="txUnit">
+            <option value="day">días</option>
+            <option value="week">semanas</option>
+            <option value="month" selected>meses</option>
+            <option value="year">años</option>
+          </select>
+        </div>
+        <label class="field" id="endWrap" hidden>
+          <span class="label">Hasta (opcional)</span>
+          <input class="input" type="date" id="txEnd" />
+        </label>
+      </div>
+      <div class="note-box" id="txRecurringNote" hidden>
+        🔁 Este movimiento lo creó un periódico.
+        <button type="button" class="link-btn" id="txEditRuleBtn">Editar el periódico</button>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn danger-soft" id="txDelete" hidden>Eliminar</button>
+        <button type="button" class="btn soft" id="txCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ===== Hoja: mi perfil ===== -->
+  <div class="sheet-backdrop" id="profEditBackdrop">
+    <form class="sheet" id="profForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="profFormTitle">Mi perfil</h2>
+      <label class="field">
+        <span class="label">¿Cómo te llamas?</span>
+        <input class="input" id="profNameInput" maxlength="20" required placeholder="Tu nombre" />
+      </label>
+      <p class="label">Elige un icono</p>
+      <div class="emoji-grid" id="emojiGrid"></div>
+
+      <details class="profile-more" id="profMore">
+        <summary>🌿 Mis datos, horario y alimentación <span class="small muted">(opcional)</span></summary>
+
+        <p class="label">Datos personales</p>
+        <div class="grid-2">
+          <label class="field"><span class="label">Género</span>
+            <select class="input" id="pfGender">
+              <option value="">—</option><option value="f">Mujer</option><option value="m">Hombre</option><option value="x">Otro / prefiero no decirlo</option>
+            </select>
+          </label>
+          <label class="field"><span class="label">Edad</span>
+            <input class="input" type="number" inputmode="numeric" min="1" max="120" id="pfAge" placeholder="años" />
+          </label>
+          <label class="field"><span class="label">Altura (cm)</span>
+            <input class="input" type="number" inputmode="decimal" min="50" max="250" id="pfHeight" placeholder="165" />
+          </label>
+          <label class="field"><span class="label">Peso (kg)</span>
+            <input class="input" type="number" inputmode="decimal" min="20" max="300" step="0.1" id="pfWeight" placeholder="60" />
+          </label>
+        </div>
+        <label class="field"><span class="label">Actividad física</span>
+          <select class="input" id="pfActivity">
+            <option value="1.2">Sedentaria (poco o nada de ejercicio)</option>
+            <option value="1.375">Ligera (1-3 días/semana)</option>
+            <option value="1.55">Moderada (3-5 días/semana)</option>
+            <option value="1.725">Alta (6-7 días/semana)</option>
+            <option value="1.9">Muy alta (trabajo físico + deporte)</option>
+          </select>
+        </label>
+        <label class="field"><span class="label">Objetivo</span>
+          <select class="input" id="pfGoal">
+            <option value="keep">Mantener peso</option>
+            <option value="lose">Perder peso poco a poco</option>
+            <option value="gain">Ganar peso / músculo</option>
+          </select>
+        </label>
+        <div class="note-box" id="pfSummary" hidden></div>
+
+        <p class="label">Horario</p>
+        <div class="grid-2">
+          <label class="field"><span class="label">Me levanto</span><input class="input" type="time" id="pfWake" /></label>
+          <label class="field"><span class="label">Me acuesto</span><input class="input" type="time" id="pfSleep" /></label>
+          <label class="field"><span class="label">Trabajo / estudio de</span><input class="input" type="time" id="pfWorkFrom" /></label>
+          <label class="field"><span class="label">hasta</span><input class="input" type="time" id="pfWorkTo" /></label>
+        </div>
+        <p class="label">Días que trabajo / estudio</p>
+        <div class="chips" id="pfWorkDays"></div>
+        <p class="label">Hora de cada comida</p>
+        <div class="grid-2" id="pfMealTimes"></div>
+        <label class="field"><span class="label">Día que suelo hacer la compra</span>
+          <select class="input" id="pfShopDay">
+            <option value="0">Lunes</option><option value="1">Martes</option><option value="2">Miércoles</option><option value="3">Jueves</option>
+            <option value="4">Viernes</option><option value="5" selected>Sábado</option><option value="6">Domingo</option>
+          </select>
+        </label>
+
+        <p class="label">Alimentación</p>
+        <div class="chips" id="pfDietPrefs"></div>
+        <label class="field"><span class="label">Alergias o alimentos que no tomo</span>
+          <input class="input" id="pfAllergies" placeholder="Ej. nueces, marisco" />
+        </label>
+      </details>
+
+      <div class="btn-row">
+        <button type="button" class="btn soft" id="profCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ===== Hoja: dietas ===== -->
+  <div class="sheet-backdrop" id="dietBackdrop">
+    <div class="sheet">
+      <div class="grabber"></div>
+      <div id="dietMine">
+        <h2>Mis dietas</h2>
+        <div id="dietList"></div>
+      </div>
+      <h2 class="mt">Crear una dieta nueva</h2>
+      <div class="segmented" id="dietNewSeg">
+        <button class="seg active" data-dnew="template">Plantilla</button>
+        <button class="seg" data-dnew="paste">Pegar la mía</button>
+        <button class="seg" data-dnew="blank">Vacía</button>
+      </div>
+      <div class="dnew-pane" id="dnew-template"><div id="templateList"></div></div>
+      <div class="dnew-pane" id="dnew-paste" hidden>
+        <p class="small muted">Pega tu dieta tal como la tengas. Ejemplo:</p>
+        <pre class="example">Lunes
+Desayuno: Tostadas (pan 60 g, tomate 1, aceite 10 ml)
+Comida: Lentejas con verduras (lentejas 80 g, zanahoria 1)
+Cena: Tortilla y ensalada
+Martes
+…</pre>
+        <p class="small muted">Si no pones días, se usa igual para toda la semana. Si no pones ingredientes entre paréntesis, los deduzco del nombre del plato.</p>
+        <input class="input mt-s" id="pasteName" placeholder="Nombre (ej. Dieta de mi nutricionista)" />
+        <textarea class="input mt-s" id="pasteText" rows="8" placeholder="Pega aquí tu dieta…"></textarea>
+        <button class="btn full" id="pasteImportBtn">Importar dieta</button>
+      </div>
+      <div class="dnew-pane" id="dnew-blank" hidden>
+        <input class="input" id="blankName" placeholder="Nombre de la dieta" />
+        <button class="btn full" id="blankCreateBtn">Crear dieta vacía</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Hoja: editar comida ===== -->
+  <div class="sheet-backdrop" id="mealBackdrop">
+    <form class="sheet" id="mealForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="mealTitle">Comida</h2>
+      <label class="field">
+        <span class="label">Plato</span>
+        <input class="input" id="mealName" maxlength="60" placeholder="Ej. Lentejas con verduras" />
+      </label>
+      <p class="label">Ingredientes (por ración)</p>
+      <div id="ingRows"></div>
+      <button type="button" class="btn soft full" id="addIngBtn">＋ Ingrediente</button>
+      <p class="label">Repetir este plato también el…</p>
+      <div class="chips" id="copyDays"></div>
+      <div class="btn-row">
+        <button type="button" class="btn danger-soft" id="mealDelete">Quitar</button>
+        <button type="button" class="btn soft" id="mealCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ===== Hoja: precio ===== -->
+  <div class="sheet-backdrop" id="priceBackdrop">
+    <form class="sheet" id="priceForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="priceTitle">Nuevo producto</h2>
+      <label class="field">
+        <span class="label">Nombre</span>
+        <input class="input" id="priceProduct" required placeholder="Ej. Arroz redondo" />
+      </label>
+      <label class="field">
+        <span class="label">Sección del súper</span>
+        <select class="input" id="productAisle"></select>
+      </label>
+      <label class="field">
+        <span class="label">También se llama (opcional)</span>
+        <input class="input" id="productAliases" placeholder="Ej. arroz, arroz bomba" />
+      </label>
+      <p class="small muted">Sirve para reconocerlo en tu dieta y en los tickets, aunque lo escribas distinto.</p>
+      <p class="label">Precio en cada supermercado</p>
+      <div class="offer-head small muted"><span>Súper</span><span>Precio</span><span>Formato</span><span></span><span></span></div>
+      <div id="offerRows"></div>
+      <button type="button" class="btn soft full" id="addOfferBtn">＋ Otro supermercado</button>
+      <p class="small muted mt-s">El formato (1 kg, 500 g, 6 ud…) es opcional, pero con él comparo el precio por kilo o litro aunque cada súper lo venda distinto.</p>
+      <div class="btn-row">
+        <button type="button" class="btn danger-soft" id="priceDelete" hidden>Eliminar</button>
+        <button type="button" class="btn soft" id="priceCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+  <datalist id="storeList"></datalist>
+  <datalist id="productList"></datalist>
+
+  <!-- ===== Hoja: ticket ===== -->
+  <div class="sheet-backdrop" id="ticketBackdrop">
+    <form class="sheet" id="ticketForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="ticketTitle">Nuevo ticket</h2>
+      <div class="amount-row">
+        <label class="field grow">
+          <span class="label">Tienda</span>
+          <input class="input" id="ticketStore" list="storeList" required placeholder="Ej. Lidl" />
+        </label>
+        <label class="field grow">
+          <span class="label">Fecha</span>
+          <input class="input" type="date" id="ticketDate" required />
+        </label>
+      </div>
+      <label class="btn soft full" id="scanLabel">📷 Escanear foto del ticket (beta)
+        <input type="file" accept="image/*" capture="environment" id="ticketPhoto" hidden />
+      </label>
+      <p class="small muted center" id="scanStatus" hidden></p>
+      <label class="field">
+        <span class="label">Productos — uno por línea: <i>producto precio</i></span>
+        <textarea class="input" id="ticketText" rows="8" placeholder="LECHE ENTERA 1L 0,89&#10;2 x PLATANO 1,20&#10;ARROZ REDONDO 1KG 1,15"></textarea>
+      </label>
+      <p class="small" id="ticketPreview"></p>
+      <label class="field">
+        <span class="label">Total del ticket (€)</span>
+        <input class="input" type="number" step="0.01" min="0" inputmode="decimal" id="ticketTotal" placeholder="Se calcula solo si lo dejas vacío" />
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="ticketAsExpense" checked />
+        <span>Apuntarlo también como gasto en 🛒 Súper</span>
+      </label>
+      <div class="btn-row">
+        <button type="button" class="btn danger-soft" id="ticketDelete" hidden>Eliminar</button>
+        <button type="button" class="btn soft" id="ticketCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+  <script src="food.js"></script>
+</body>
+</html>
