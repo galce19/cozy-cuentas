@@ -606,3 +606,13 @@ details.fold[open] summary { margin-bottom: 8px; }
 .small-grid { grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 4px 0 8px; }
 .small-grid .emoji-opt { font-size: 1.15rem; border-radius: 10px; }
 .mini-icon.soft-icon { background: var(--soft); }
+/* v0.4 · lista con cantidades, formatos y despensa */
+.shop-item { flex-wrap: wrap; }
+.buy-line { flex-basis: 100%; display: flex; align-items: center; gap: 8px; padding-left: 34px; color: var(--ink); }
+.buy-line .grow { line-height: 1.35; }
+.stepper.sm { gap: 4px; padding: 2px; }
+.stepper.sm button { width: 28px; height: 28px; }
+.fmt-btn { width: 30px; height: 30px; border-radius: 10px; background: var(--soft); flex-shrink: 0; }
+.shop-item.covered { opacity: .6; }
+.shop-item.checked .buy-line { opacity: .5; }
+.have-unit { min-width: 80px; }

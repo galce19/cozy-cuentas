@@ -34,7 +34,7 @@ function parseIngredient(raw) {
     if (!m[3] || u) return { name: m[1].trim(), qty: parseNum(m[2]), unit: u || "ud" };
   }
   // "200 g de pollo" · "2 huevos" · "1/2 cebolla"
-  m = /^(\d+(?:[.,]\d+)?|\d+\/\d+)\s*(.+)$/.exec(s);
+  m = /^(\d+\/\d+|\d+(?:[.,]\d+)?)\s*(.+)$/.exec(s);
   if (m) {
     const qty = m[1].includes("/") ? m[1].split("/").reduce((a, b) => a / b) : parseNum(m[1]);
     const words = m[2].split(" ");
@@ -141,7 +141,7 @@ function nutriOf(name) {
   const row = NUTRI.find((r) => p.includes(" " + r[0]));
   if (!row) return null;
   const cooked = /cocid|bote|hervid/.test(p) && row[4];
-  return { kcal: cooked ? row[4] : row[1], prot: cooked ? row[5] : row[2], unitG: row[3] || 100 };
+  return { kcal: cooked ? row[4] : row[1], prot: cooked ? row[5] : row[2], unitG: row[3] || 100, hasUnit: !!row[3] };
 }
 
 // Por ración. Solo cuenta ingredientes con cantidad y que reconoce; "partial" indica que faltan algunos.
@@ -339,53 +339,146 @@ function openMealSheet(key) {
   openSheet("#mealBackdrop");
 }
 
-/* ---------- Lista de la compra ---------- */
-// Sin cantidades, la lista es la misma para 1 o 2 semanas: lo que se usa en la dieta de la semana
-const tripDays = () => [0, 1, 2, 3, 4, 5, 6];
+/* ---------- Lista de la compra ----------
+   Suma lo que comes de cada producto en los días que cubre la compra, lo pasa al formato en que lo compras
+   (malla de 1 kg, pack de 3 latas, unidad…), descuenta lo que te queda en casa y redondea a envases enteros.
+   Lo que sobra se guarda en la despensa para la siguiente compra. */
+const SHOP_MODES = {
+  weekly: { trips: [{ days: [0, 1, 2, 3, 4, 5, 6], n: "Lunes a domingo" }], label: "esta semana" },
+  twice: { trips: [{ days: [0, 1, 2, 3], n: "Compra 1 · lunes a jueves" }, { days: [4, 5, 6], n: "Compra 2 · viernes a domingo" }], label: "esta compra" },
+  biweekly: { trips: [{ days: [0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4, 5, 6], n: "Dos semanas" }], label: "estas 2 semanas" },
+};
+const shopMode = (shop) => SHOP_MODES[shop.mode] || SHOP_MODES.weekly;
+const currentTrip = (shop) => { const m = shopMode(shop); return m.trips[Math.min(shop.trip || 0, m.trips.length - 1)]; };
+const tripDays = (shop) => currentTrip(shop).days;
 
 function aisleOf(name) {
   const p = plainName(name);
   return (AISLES.find((a) => a.k.some((k) => p.includes(k))) || AISLES[AISLES.length - 1]).id;
 }
 
+/* Conversión de unidades: masa, volumen, unidades sueltas y, si hace falta, pasando por gramos */
+const MASS = { g: 1, kg: 1000 };
+const VOL = { ml: 1, cl: 10, l: 1000 };
+const SAME_COUNT = ["ud", "lata", "bote"];
+const BUY_UNITS = ["ud", "g", "kg", "ml", "l", "lata", "rebanada", "loncha", "filete"];
+function gramsOf(qty, unit, name) {
+  if (MASS[unit]) return qty * MASS[unit];
+  if (VOL[unit]) return qty * VOL[unit]; // ≈ 1 g por ml
+  if (unit === "ud") { const n = nutriOf(name); return n && n.hasUnit ? qty * n.unitG : null; }
+  return UNIT_GRAMS[unit] ? qty * UNIT_GRAMS[unit] : null;
+}
+function convertQty(qty, from, to, name) {
+  if (from === to) return qty;
+  if (MASS[from] && MASS[to]) return (qty * MASS[from]) / MASS[to];
+  if (VOL[from] && VOL[to]) return (qty * VOL[from]) / VOL[to];
+  if (SAME_COUNT.includes(from) && SAME_COUNT.includes(to)) return qty;
+  const g = gramsOf(qty, from, name), per = gramsOf(1, to, name);
+  return g != null && per ? g / per : null;
+}
+
+// Cantidades legibles: ½ ud · 1,4 kg · 600 g · 3 latas
+const FRAC = { 0.25: "¼", 0.5: "½", 0.75: "¾" };
+function niceNum(q) {
+  const r = Math.round(q * 100) / 100;
+  const whole = Math.floor(r), f = Math.round((r - whole) * 100) / 100;
+  if (FRAC[f]) return (whole ? whole : "") + FRAC[f];
+  return num.format(Math.round(r * 10) / 10);
+}
+function amountTxt(q, unit) {
+  if (unit === "g" && q >= 1000) return `${num.format(Math.round(q / 100) / 10)} kg`;
+  if (unit === "ml" && q >= 1000) return `${num.format(Math.round(q / 100) / 10)} l`;
+  if (unit === "g" || unit === "ml") return `${Math.round(q)} ${unit}`;
+  const plural = { lata: "latas", rebanada: "rebanadas", loncha: "lonchas", filete: "filetes", diente: "dientes", bote: "botes" };
+  return `${niceNum(q)} ${q > 1 && plural[unit] ? plural[unit] : unit}`;
+}
+const pluralize = (w) => (/[aeiouáéó]$/i.test(w) ? w + "s" : /[dlnr]$/i.test(w) ? w + "es" : w + "s");
+
+// Formato de compra: lo que elige el usuario (despensa) o, si no, el del súper más barato / 1 unidad
+function buyFormat(key, name, unit, prices) {
+  const pe = state.pantry[key];
+  if (pe && pe.qty > 0) return { label: pe.label, qty: pe.qty, unit: pe.unit, own: true };
+  if (!unit) return null;
+  const offers = matchPrices(key, prices)
+    .map((o) => ({ o, amt: convertQty(o.qty || 1, o.unit, unit, name) }))
+    .filter((x) => x.amt)
+    .sort((a, b) => a.o.price / a.amt - b.o.price / b.amt);
+  if (offers.length) { const o = offers[0].o; return { label: o.qty > 1 || !SAME_COUNT.includes(o.unit) ? "envase" : "unidad", qty: o.qty || 1, unit: o.unit }; }
+  if (unit === "ud") return { label: "unidad", qty: 1, unit: "ud" };
+  if (unit === "lata") return { label: "lata", qty: 1, unit: "lata" };
+  return null;
+}
+const fmtTxt = (f, packs) => {
+  const label = packs === 1 ? f.label : pluralize(f.label);
+  const trivial = f.qty === 1 && (f.unit === "ud" || f.unit === f.label);
+  return `${packs} ${label}${trivial ? "" : ` de ${amountTxt(f.qty, f.unit)}`}`;
+};
+
 function buildShoppingList() {
   const p = activeProfile();
   const d = activeDiet();
   const shop = p.shop;
-  const mult = shop.mode === "biweekly" ? 2 : 1;
-  // Sin cantidades: cada producto aparece una vez; solo contamos en cuántas comidas se usa
+  shop.buy ||= {};
+  const servings = d ? d.servings || 1 : 1;
   const agg = {};
-  const add = (name, extraId = null) => {
+  const add = (name, part, extraId = null) => {
     const key = normKey(name);
     if (!key) return;
     const prod = findProduct(key);
     agg[key] ||= {
-      k: key, key, name: prod ? prod.name : name.toLowerCase(), uses: 0, extraId,
+      k: key, key, name: prod ? prod.name : name.toLowerCase(), uses: 0, parts: [], extraId,
       aisle: prod && prod.aisle ? prod.aisle : aisleOf(name),
     };
-    if (!extraId) agg[key].uses++;
+    if (part) { agg[key].uses++; agg[key].parts.push(part); }
   };
   if (d) {
     tripDays(shop).forEach((day) => SLOTS.forEach((s) => {
       const m = d.meals[`${day}-${s.id}`];
-      if (m) m.ingredients.forEach((i) => add(i.name));
+      if (m) m.ingredients.forEach((i) => add(i.name, { qty: (i.qty || 0) * servings, unit: i.unit || "ud" }));
     }));
   }
-  shop.extras.forEach((x) => add(x.name, x.id));
-  // Si compras cada 2 semanas, lo fresco que usas casi a diario (4+ comidas/semana) cuenta como 2 envases
-  // (la despensa —aceite, arroz, legumbres…— dura más y no se duplica)
-  const lasting = ["despensa", "hogar", "otros"];
-  return Object.values(agg).map((it) => ({
-    ...it, uses: it.uses * mult, checked: !!shop.checked[it.k],
-    packs: mult === 2 && it.uses >= 4 && !lasting.includes(it.aisle) ? 2 : 1,
-  }));
+  shop.extras.forEach((x) => add(x.name, null, x.id));
+
+  const prices = latestPrices();
+  return Object.values(agg).map((it) => {
+    const withQty = it.parts.filter((x) => x.qty > 0);
+    const units = [...new Set(withQty.map((x) => x.unit))];
+    // Unidad natural: la de la dieta (o g / ml si se mezclan), salvo que ya tengas la despensa en otra
+    const pe = state.pantry[it.k];
+    let natural = units.length === 1 ? units[0] : units.length ? (units.every((u) => VOL[u]) ? "ml" : "g") : null;
+    if (MASS[natural]) natural = "g";
+    if (VOL[natural]) natural = "ml";
+    const fmtB = buyFormat(it.k, it.name, natural || (pe && pe.unit), prices);
+    const unit = fmtB ? fmtB.unit : (pe && pe.unit) || natural;
+
+    let need = null, partial = it.parts.length > withQty.length;
+    if (withQty.length && unit) {
+      need = 0;
+      withQty.forEach((x) => { const v = convertQty(x.qty, x.unit, unit, it.name); if (v == null) partial = true; else need += v; });
+      if (!need) need = null;
+    }
+    const have = pe && pe.have ? (pe.unit === unit ? pe.have : convertQty(pe.have, pe.unit, unit, it.name) || 0) : 0;
+    const missing = need != null ? Math.max(0, need - have) : null;
+    let suggested = null;
+    if (fmtB) suggested = need != null ? Math.ceil(missing / fmtB.qty - 1e-9) : 1;
+    const override = shop.buy[it.k];
+    const packs = fmtB ? (override ?? suggested) : null;
+    const buy = fmtB ? { amount: packs * fmtB.qty, unit } : missing != null ? { amount: missing, unit } : null;
+    const covered = need != null && missing <= 0 && !(override > 0);
+    return { ...it, unit, need, partial, have, fmt: fmtB, suggested, packs, override, buy, covered, checked: !!shop.checked[it.k] };
+  });
 }
 
-const usesText = (it) => {
+// "½ ud en 6 comidas → 3 ud"
+function usesText(it) {
   if (it.extraId) return "añadido a mano";
-  const when = it.uses > 1 ? `en ${it.uses} comidas` : "en 1 comida";
-  return activeProfile().shop.mode === "biweekly" ? `${when} en 2 semanas${it.packs > 1 ? " · 2 envases" : ""}` : when;
-};
+  const comidas = it.uses === 1 ? "1 comida" : `${it.uses} comidas`;
+  if (it.need == null) return `en ${comidas}`;
+  const q = it.parts.filter((x) => x.qty > 0);
+  const same = q.every((x) => x.qty === q[0].qty && x.unit === q[0].unit);
+  const per = same && it.uses > 1 ? `${amountTxt(q[0].qty, q[0].unit)} en ${comidas}` : `en ${comidas}`;
+  return `${per} → ${it.partial ? "≥ " : ""}<b>${amountTxt(it.need, it.unit)}</b>`;
+}
 
 /* ---------- Mis productos (con precio en cada súper) ---------- */
 // producto: { id, name, key, aisle, aliases, auto, offers: [{ id, store, price, qty, unit, date, ticketId }] }
@@ -421,13 +514,20 @@ function matchPrices(key, list) {
   return list.filter((p) => p.keys.some((k) => { const pw = keyWords(k); return words.every((w) => pw.includes(w)); }));
 }
 
-// Mejor oferta de cada súper para un producto de la lista (se compra 1 envase).
+// Mejor oferta de cada súper para un producto de la lista. Cada súper se calcula con sus propios envases:
+// si necesitas 1,4 kg y allí lo venden en paquetes de 500 g, son 3 paquetes.
 // Si los formatos son distintos, se elige la que sale más barata por kg / l.
+function storePacks(item, e) {
+  if (!item.buy) return item.packs || 1;
+  const per = convertQty(e.qty || 1, e.unit, item.buy.unit, item.name);
+  return per ? Math.max(1, Math.ceil(item.buy.amount / per - 1e-9)) : item.packs || 1;
+}
 function itemOptions(item, prices) {
   const byStore = {};
   matchPrices(item.key, prices).forEach((e) => {
     const s = e.store.trim();
-    const c = { cost: round2(e.price), unit: unitPriceOf(e), entry: e };
+    const n = storePacks(item, e);
+    const c = { cost: round2(e.price * n), n, unit: unitPriceOf(e), entry: e };
     const cur = byStore[s];
     const better = !cur || (cur.unit.dim === c.unit.dim ? c.unit.v < cur.unit.v : c.cost < cur.cost);
     if (better) byStore[s] = c;
@@ -437,14 +537,14 @@ function itemOptions(item, prices) {
 
 function shoppingEstimate(items = buildShoppingList()) {
   const prices = latestPrices();
-  const pending = items.filter((i) => !i.checked);
+  const pending = items.filter((i) => !i.checked && !i.covered && i.packs !== 0);
   const opts = pending.map((i) => ({ item: i, by: itemOptions(i, prices) }));
   const stores = [...new Set(opts.flatMap((o) => Object.keys(o.by)))];
   const evalSet = (set) => {
     let cost = 0, covered = 0;
     opts.forEach((o) => {
       const c = set.map((s) => o.by[s]).filter(Boolean).sort((a, b) => a.cost - b.cost)[0];
-      if (c) { cost += c.cost * (o.item.packs || 1); covered++; }
+      if (c) { cost += c.cost; covered++; }
     });
     return { set, cost: round2(cost), covered };
   };
@@ -471,6 +571,10 @@ function renderShop() {
   const p = activeProfile();
   const shop = p.shop;
   $("#shopMode").value = shop.mode;
+  const mode = shopMode(shop);
+  $("#tripSeg").hidden = mode.trips.length < 2;
+  $("#tripSeg").innerHTML = mode.trips.map((t, i) => `<button class="seg ${i === (shop.trip || 0) ? "active" : ""}" data-trip="${i}">${t.n.split(" · ")[1] || t.n}</button>`).join("");
+  $("#shopPeriod").innerHTML = `🗓️ La lista cubre lo que comes ${shop.mode === "biweekly" ? "en <b>2 semanas</b>" : shop.mode === "twice" ? `de <b>${currentTrip(shop).n.split(" · ")[1]}</b>` : "en <b>1 semana</b>"} y descuenta lo que te queda en casa.`;
   $$("#shopSeg .seg").forEach((s) => s.classList.toggle("active", s.dataset.shop === shopPane));
   ["list", "prices", "tickets"].forEach((k) => ($(`#pane-${k}`).hidden = k !== shopPane));
 
@@ -488,7 +592,7 @@ function renderShop() {
   } else {
     const pendingN = est.pending.length;
     oc += `<div class="est-row"><div><p class="small muted">Estimado de esta compra</p><p class="est">${est.covered ? fmt(est.total) : "—"}</p></div>
-      <div class="right small muted">${est.covered}/${pendingN} con precio<br>${items.length - pendingN} marcados</div></div>`;
+      <div class="right small muted">${est.covered}/${pendingN} con precio<br>${items.filter((i) => i.checked).length} en el carro${items.some((i) => i.covered) ? `<br>${items.filter((i) => i.covered).length} ya en casa` : ""}</div></div>`;
     if (est.singles.length) {
       const best = est.singles[0];
       oc += `<p class="small">🏆 Si vas a una sola tienda: <b>${escapeHTML(best.set[0])}</b> · ${fmt(best.cost)}${best.covered < est.covered ? ` <span class="muted">(le faltan ${est.covered - best.covered})</span>` : ""}</p>`;
@@ -512,19 +616,36 @@ function renderShop() {
   items.forEach((i) => (groups[i.aisle] ||= []).push(i));
   $("#shopItems").innerHTML = AISLES.filter((a) => groups[a.id]).map((a) => `
     <div class="day-group">
-      <div class="day-head"><span>${a.n}</span><span>${groups[a.id].filter((i) => !i.checked).length}</span></div>
-      ${groups[a.id].sort((x, y) => x.checked - y.checked || x.name.localeCompare(y.name)).map((i) => {
+      <div class="day-head"><span>${a.n}</span><span>${groups[a.id].filter((i) => !i.checked && !i.covered).length}</span></div>
+      ${groups[a.id].sort((x, y) => x.covered - y.covered || x.checked - y.checked || x.name.localeCompare(y.name)).map((i) => {
         const by = byKey[i.k] || {};
         // La mejor oferta: por precio/kg o /l si se puede comparar; si no, por precio del envase
         const best = Object.values(by).sort((x, y) => (x.unit.dim === y.unit.dim ? x.unit.v - y.unit.v : x.cost - y.cost))[0];
         const priceTxt = best
-          ? `<button class="price-tag" data-product="${best.entry.product.id}">${fmt(best.cost)} · ${escapeHTML(best.entry.store)}${formatTxt(best.entry) ? ` · ${formatTxt(best.entry)}` : ""}</button>`
-          : (i.checked ? "" : `<button class="price-tag add" data-price-for="${escapeHTML(i.name)}">＋ precio</button>`);
-        return `<div class="shop-item ${i.checked ? "checked" : ""}">
-          <button class="check" data-check="${escapeHTML(i.k)}" aria-label="Marcar">${i.checked ? "✓" : ""}</button>
-          <span class="grow" data-check="${escapeHTML(i.k)}"><b>${escapeHTML(i.name)}</b><br><span class="muted small">${usesText(i)}</span></span>
+          ? `<button class="price-tag" data-product="${best.entry.product.id}">${fmt(best.cost)} · ${escapeHTML(best.entry.store)}${best.n > 1 ? ` · ${best.n}×${formatTxt(best.entry) || "ud"}` : formatTxt(best.entry) ? ` · ${formatTxt(best.entry)}` : ""}</button>`
+          : (i.checked || i.covered ? "" : `<button class="price-tag add" data-price-for="${escapeHTML(i.name)}">＋ precio</button>`);
+        const k = escapeHTML(i.k);
+        const haveTxt = i.have > 0 ? ` · en casa ${amountTxt(i.have, i.unit)}` : "";
+        let buyLine;
+        if (i.covered) {
+          buyLine = `<span class="grow">✅ Tienes suficiente en casa${haveTxt.replace(" · en casa", ":")}</span>
+            <button class="fmt-btn" data-fmt="${k}">📦</button>`;
+        } else if (i.fmt) {
+          buyLine = `<span class="grow">🛒 Comprar <b>${fmtTxt(i.fmt, i.packs)}</b>${i.override != null && i.override !== i.suggested ? ` <span class="muted">(sugerido ${i.suggested})</span>` : ""}<span class="muted">${haveTxt}</span></span>
+            <span class="stepper sm"><button data-buy-minus="${k}" aria-label="Menos">−</button><button data-buy-plus="${k}" aria-label="Más">＋</button></span>
+            <button class="fmt-btn" data-fmt="${k}" aria-label="Formato">📦</button>`;
+        } else if (i.buy) {
+          buyLine = `<span class="grow">🛒 Necesitas <b>${amountTxt(i.buy.amount, i.unit)}</b><span class="muted">${haveTxt}</span></span>
+            <button class="link-btn" data-fmt="${k}">📦 ¿Cómo lo compras?</button>`;
+        } else {
+          buyLine = `<span class="grow muted">Sin cantidad en la dieta</span><button class="link-btn" data-fmt="${k}">📦 Formato</button>`;
+        }
+        return `<div class="shop-item ${i.checked ? "checked" : ""} ${i.covered ? "covered" : ""}">
+          <button class="check" data-check="${k}" aria-label="Marcar">${i.checked ? "✓" : ""}</button>
+          <span class="grow" data-check="${k}"><b>${escapeHTML(i.name)}</b><br><span class="muted small">${usesText(i)}</span></span>
           ${priceTxt}
           ${i.extraId ? `<button class="x-btn" data-del-extra="${i.extraId}" aria-label="Quitar">×</button>` : ""}
+          <div class="buy-line small">${buyLine}</div>
         </div>`;
       }).join("")}
     </div>`).join("");
@@ -745,6 +866,31 @@ document.addEventListener("click", (e) => {
   const sp = el.closest("[data-shop]");
   if (sp) { shopPane = sp.dataset.shop; renderShop(); return; }
 
+  const trip = el.closest("[data-trip]");
+  if (trip) { activeProfile().shop.trip = +trip.dataset.trip; activeProfile().shop.buy = {}; save(); renderShop(); return; }
+
+  const bm = el.closest("[data-buy-minus], [data-buy-plus]");
+  if (bm) {
+    const k = bm.dataset.buyMinus || bm.dataset.buyPlus;
+    const it = buildShoppingList().find((x) => x.k === k);
+    if (!it) return;
+    const shop = activeProfile().shop;
+    const n = Math.max(0, (it.packs || 0) + (bm.dataset.buyPlus ? 1 : -1));
+    if (n === it.suggested) delete shop.buy[k]; else shop.buy[k] = n;
+    save(); renderShop();
+    return;
+  }
+
+  const fb = el.closest("[data-fmt]");
+  if (fb) { openFmtSheet(fb.dataset.fmt); return; }
+
+  const fp = el.closest("[data-fmt-preset]");
+  if (fp) {
+    const [label, qty, unit] = fp.dataset.fmtPreset.split("|");
+    $("#fmtLabel").value = label; $("#fmtQty").value = qty; $("#fmtUnit").value = unit; syncFmtUnit();
+    return;
+  }
+
   const pf = el.closest("[data-price-for]");
   if (pf) { openProductSheet(null, pf.dataset.priceFor); return; }
 
@@ -827,7 +973,94 @@ $("#mealForm").addEventListener("submit", (e) => {
   toast("Plato guardado 🍲");
 });
 
-$("#shopMode").addEventListener("change", (e) => { activeProfile().shop.mode = e.target.value; save(); renderShop(); });
+$("#shopMode").addEventListener("change", (e) => {
+  const shop = activeProfile().shop;
+  Object.assign(shop, { mode: e.target.value, trip: 0, buy: {} });
+  save(); renderShop();
+});
+
+/* ---------- Formato de compra y despensa ---------- */
+let fmtKey = null;
+const FMT_PRESETS = {
+  ud: [["unidad", 1, "ud"], ["malla", 1, "kg"], ["bandeja", 6, "ud"], ["docena", 12, "ud"]],
+  lata: [["lata", 1, "lata"], ["pack", 3, "lata"], ["pack", 6, "lata"]],
+  g: [["paquete", 500, "g"], ["paquete", 1, "kg"], ["bolsa", 1, "kg"], ["bandeja", 500, "g"]],
+  ml: [["botella", 1, "l"], ["brick", 1, "l"], ["botella", 500, "ml"]],
+  rebanada: [["paquete", 20, "rebanada"], ["barra", 1, "ud"]],
+};
+function syncFmtUnit() {
+  const u = $("#fmtUnit").value;
+  $("#fmtHaveUnit").textContent = u === "ud" ? "unidades" : u;
+}
+function openFmtSheet(k) {
+  const it = buildShoppingList().find((x) => x.k === k);
+  if (!it) return;
+  fmtKey = k;
+  const pe = state.pantry[k] || {};
+  const f = it.fmt || {};
+  $("#fmtTitle").textContent = `📦 ${capitalize(it.name)}`;
+  $("#fmtNeed").innerHTML = it.need != null
+    ? `Consumes ${it.partial ? "al menos " : ""}<b>${amountTxt(it.need, it.unit)}</b> en ${shopMode(activeProfile().shop).label}.`
+    : "Tu dieta no indica cantidad para este producto: elige el formato y cuántos comprar con − / ＋.";
+  const dim = MASS[it.unit] ? "g" : VOL[it.unit] ? "ml" : FMT_PRESETS[it.unit] ? it.unit : "ud";
+  $("#fmtPresets").innerHTML = FMT_PRESETS[dim].map(([l, q, u]) =>
+    `<button type="button" class="chip" data-fmt-preset="${l}|${q}|${u}">${capitalize(l)}${q === 1 && (u === "ud" || u === l) ? "" : ` · ${amountTxt(q, u)}`}</button>`).join("");
+  $("#fmtUnit").innerHTML = [...new Set([...BUY_UNITS, it.unit || "ud"])].map((u) => `<option value="${u}">${u}</option>`).join("");
+  $("#fmtLabel").value = pe.qty > 0 ? pe.label : f.own ? f.label : "";
+  $("#fmtQty").value = pe.qty > 0 ? String(pe.qty).replace(".", ",") : "";
+  $("#fmtUnit").value = pe.unit || f.unit || it.unit || "ud";
+  $("#fmtHave").value = it.have > 0 ? String(Math.round(convertQty(it.have, it.unit, $("#fmtUnit").value, it.name) * 100) / 100).replace(".", ",") : "";
+  syncFmtUnit();
+  $("#fmtClear").hidden = !state.pantry[k];
+  openSheet("#fmtBackdrop");
+}
+$("#fmtUnit").addEventListener("change", syncFmtUnit);
+$("#fmtCancel").addEventListener("click", () => closeSheet("#fmtBackdrop"));
+$("#fmtClear").addEventListener("click", () => {
+  delete state.pantry[fmtKey];
+  delete activeProfile().shop.buy[fmtKey];
+  save(); renderShop();
+  closeSheet("#fmtBackdrop");
+  toast("Formato quitado");
+});
+$("#fmtForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const qty = parseNum($("#fmtQty").value) || 0;
+  const have = parseNum($("#fmtHave").value) || 0;
+  const unit = $("#fmtUnit").value;
+  const label = $("#fmtLabel").value.trim().toLowerCase() || (qty === 1 && unit === "ud" ? "unidad" : "envase");
+  if (!qty && !have) delete state.pantry[fmtKey];
+  else state.pantry[fmtKey] = { label, qty, unit, have };
+  delete activeProfile().shop.buy[fmtKey];
+  save(); renderShop();
+  closeSheet("#fmtBackdrop");
+  toast("📦 Guardado");
+});
+
+// Al terminar la compra: lo que sobre (lo que tenías + lo comprado − lo que comerás) queda en casa para la siguiente
+$("#shopDoneBtn").addEventListener("click", () => {
+  const shop = activeProfile().shop;
+  const items = buildShoppingList();
+  const anyChecked = items.some((i) => i.checked);
+  if (!confirm(anyChecked
+    ? "¿Compra terminada? Guardo lo marcado como comprado y lo que te sobre para la siguiente compra."
+    : "No has marcado nada: lo doy todo por comprado. ¿Compra terminada?")) return;
+  items.forEach((i) => {
+    if (!i.unit) return;
+    const bought = (anyChecked ? i.checked : !i.covered) && i.buy ? i.buy.amount : 0;
+    const left = Math.max(0, i.have + bought - (i.need || 0));
+    const pe = state.pantry[i.k];
+    if (pe) Object.assign(pe, { have: Math.round(convertQty(left, i.unit, pe.unit, i.name) * 1000) / 1000 });
+    else if (left > 0) state.pantry[i.k] = { label: "", qty: 0, unit: i.unit, have: Math.round(left * 1000) / 1000 };
+  });
+  shop.extras = shop.extras.filter((x) => !shop.checked[normKey(x.name)]);
+  shop.checked = {};
+  shop.buy = {};
+  const trips = shopMode(shop).trips.length;
+  shop.trip = ((shop.trip || 0) + 1) % trips;
+  save(); renderShop();
+  toast(trips > 1 ? "🧺 ¡Compra hecha! Ya tienes la lista de la siguiente" : "🧺 ¡Compra hecha! Lo que sobra queda en casa");
+});
 const addExtra = () => {
   const v = $("#extraInput").value.trim();
   if (!v) return;

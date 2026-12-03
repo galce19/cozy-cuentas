@@ -219,10 +219,13 @@
             <div class="stepper-row">
               <span class="small strong">Hago la compra</span>
               <select class="input mini" id="shopMode">
-                <option value="weekly">Cada semana</option>
+                <option value="weekly">1 vez por semana</option>
+                <option value="twice">2 veces por semana</option>
                 <option value="biweekly">Cada 2 semanas</option>
               </select>
             </div>
+            <div class="segmented mt-s no-mb" id="tripSeg" hidden></div>
+            <p class="small muted mt-s" id="shopPeriod"></p>
           </div>
           <div class="card optimize" id="optimizeCard"></div>
           <div id="shopItems"></div>
@@ -230,6 +233,8 @@
             <input class="input" id="extraInput" list="productList" placeholder="Añadir algo más… (ej. papel de cocina)" />
             <button class="btn" id="extraAddBtn">＋</button>
           </div>
+          <button class="btn full" id="shopDoneBtn">✅ Compra hecha</button>
+          <p class="small muted center">Lo que te sobre se guarda en casa y se descuenta de la siguiente lista.</p>
           <button class="btn soft full" id="clearChecksBtn">Desmarcar todo</button>
         </div>
 
@@ -712,6 +717,41 @@ Martes
       </div>
     </form>
   </div>
+
+  <!-- ===== Hoja: formato de compra y despensa ===== -->
+  <div class="sheet-backdrop" id="fmtBackdrop">
+    <form class="sheet" id="fmtForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="fmtTitle">📦 Producto</h2>
+      <p class="small note-box" id="fmtNeed"></p>
+      <p class="label">¿Cómo lo compras?</p>
+      <div class="chips" id="fmtPresets"></div>
+      <label class="field"><span class="label">Envase</span>
+        <input class="input" id="fmtLabel" list="fmtLabels" placeholder="unidad, paquete, malla, pack, lata…" />
+      </label>
+      <span class="label">Cada envase trae</span>
+      <div class="amount-row">
+        <input class="input" id="fmtQty" inputmode="decimal" placeholder="Ej. 1" />
+        <select class="input" id="fmtUnit"></select>
+      </div>
+      <span class="label">Tengo en casa ahora</span>
+      <div class="amount-row">
+        <input class="input" id="fmtHave" inputmode="decimal" placeholder="0" />
+        <span class="small strong self-center have-unit" id="fmtHaveUnit"></span>
+      </div>
+      <p class="small muted mt-s">Con el formato, la lista redondea a envases enteros. Lo que sobre se guarda para la siguiente compra.</p>
+      <div class="btn-row">
+        <button type="button" class="btn danger-soft" id="fmtClear" hidden>Quitar</button>
+        <button type="button" class="btn soft" id="fmtCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+  <datalist id="fmtLabels">
+    <option value="unidad"><option value="paquete"><option value="bolsa"><option value="malla"><option value="bote">
+    <option value="lata"><option value="pack"><option value="botella"><option value="brick"><option value="docena">
+    <option value="bandeja"><option value="tarrina"><option value="barra">
+  </datalist>
 
   <div class="toast" id="toast"></div>
 

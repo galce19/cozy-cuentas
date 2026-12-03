@@ -141,6 +141,7 @@ function migrate(data) {
   data.categories ||= [];
   data.accounts ||= [];
   data.goals ||= [];
+  data.pantry ||= {}; // despensa: { clave: { label, qty, unit, have } }
   data.lastBackup ||= null;
   if (data.backupEvery === undefined) data.backupEvery = 14;
   // v0.2 guardaba precios sueltos: se agrupan en productos (uno por nombre, un precio por súper)
@@ -167,9 +168,8 @@ function migrate(data) {
     p.shop = { ...d.shop, ...(p.shop || {}) };
     p.catBudgets ||= {};
     if (p.dietId === undefined) p.dietId = null;
-    // v0.3: la compra es semanal o quincenal, y el perfil ya no guarda horarios
-    if (p.shop.mode === "twice") p.shop.mode = "weekly";
-    delete p.shop.trip;
+    // v0.3: el perfil ya no guarda horarios
+    p.shop.buy ||= {};
     ["wake", "sleep", "workFrom", "workTo", "workDays", "mealTimes"].forEach((k) => delete p.info[k]);
   });
   return data;
