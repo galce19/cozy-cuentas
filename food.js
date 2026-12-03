@@ -132,7 +132,7 @@ function createDiet(name, meals) {
   toast(`🥗 ${d.name} lista`);
 }
 
-const mealTime = (slot) => (activeProfile().info.mealTimes || {})[slot] || SLOTS.find((s) => s.id === slot).time;
+const mealTime = (slot) => SLOTS.find((s) => s.id === slot).time;
 const fmtQtyUnit = (q, u) => (q ? `${num.format(q)} ${u}` : "al gusto");
 
 /* ---------- Calorías y proteína estimadas ---------- */
@@ -202,9 +202,6 @@ function renderToday() {
   const today = (new Date().getDay() + 6) % 7;
   const lines = [];
 
-  if (info.workFrom && info.workTo && (info.workDays || []).includes(today)) {
-    lines.push(`<p class="small muted">💼 Hoy trabajas de ${info.workFrom} a ${info.workTo}</p>`);
-  }
   if (+info.shopDay === today) {
     const est = shoppingEstimate();
     lines.push(`<button class="note-box btn-like" data-goto="shop">🧺 Hoy toca hacer la compra${est.total ? ` · estimado <b>${fmt(est.total)}</b>` : ""} →</button>`);
@@ -343,10 +340,8 @@ function openMealSheet(key) {
 }
 
 /* ---------- Lista de la compra ---------- */
-function tripDays(shop) {
-  if (shop.mode === "twice") return shop.trip === 1 ? [4, 5, 6] : [0, 1, 2, 3];
-  return [0, 1, 2, 3, 4, 5, 6];
-}
+// Sin cantidades, la lista es la misma para 1 o 2 semanas: lo que se usa en la dieta de la semana
+const tripDays = () => [0, 1, 2, 3, 4, 5, 6];
 
 function aisleOf(name) {
   const p = plainName(name);
@@ -377,10 +372,20 @@ function buildShoppingList() {
     }));
   }
   shop.extras.forEach((x) => add(x.name, x.id));
-  return Object.values(agg).map((it) => ({ ...it, checked: !!shop.checked[it.k] }));
+  // Si compras cada 2 semanas, lo fresco que usas casi a diario (4+ comidas/semana) cuenta como 2 envases
+  // (la despensa —aceite, arroz, legumbres…— dura más y no se duplica)
+  const lasting = ["despensa", "hogar", "otros"];
+  return Object.values(agg).map((it) => ({
+    ...it, uses: it.uses * mult, checked: !!shop.checked[it.k],
+    packs: mult === 2 && it.uses >= 4 && !lasting.includes(it.aisle) ? 2 : 1,
+  }));
 }
 
-const usesText = (it) => (it.extraId ? "añadido a mano" : it.uses > 1 ? `en ${it.uses} comidas` : "en 1 comida");
+const usesText = (it) => {
+  if (it.extraId) return "añadido a mano";
+  const when = it.uses > 1 ? `en ${it.uses} comidas` : "en 1 comida";
+  return activeProfile().shop.mode === "biweekly" ? `${when} en 2 semanas${it.packs > 1 ? " · 2 envases" : ""}` : when;
+};
 
 /* ---------- Mis productos (con precio en cada súper) ---------- */
 // producto: { id, name, key, aisle, aliases, auto, offers: [{ id, store, price, qty, unit, date, ticketId }] }
@@ -439,7 +444,7 @@ function shoppingEstimate(items = buildShoppingList()) {
     let cost = 0, covered = 0;
     opts.forEach((o) => {
       const c = set.map((s) => o.by[s]).filter(Boolean).sort((a, b) => a.cost - b.cost)[0];
-      if (c) { cost += c.cost; covered++; }
+      if (c) { cost += c.cost * (o.item.packs || 1); covered++; }
     });
     return { set, cost: round2(cost), covered };
   };
@@ -466,8 +471,6 @@ function renderShop() {
   const p = activeProfile();
   const shop = p.shop;
   $("#shopMode").value = shop.mode;
-  $("#tripSeg").hidden = shop.mode !== "twice";
-  $$("#tripSeg .seg").forEach((s) => s.classList.toggle("active", +s.dataset.trip === shop.trip));
   $$("#shopSeg .seg").forEach((s) => s.classList.toggle("active", s.dataset.shop === shopPane));
   ["list", "prices", "tickets"].forEach((k) => ($(`#pane-${k}`).hidden = k !== shopPane));
 
@@ -569,7 +572,7 @@ function renderTickets() {
       <div class="pill income"><div><p class="small">Media semanal</p><p class="strong">${avg ? fmt(avg) : "—"}</p></div></div>
     </div>
     ${Object.keys(byStore).length ? `<div class="store-pills mt-s">${Object.entries(byStore).sort((a, b) => b[1] - a[1]).map(([s, v]) => `<span class="store-pill">${escapeHTML(s)} <b>${fmt(v)}</b></span>`).join("")}</div>` : ""}`
-    : `<p class="small muted">Guarda tus tickets (escribiéndolos, pegándolos o con una foto) y aprenderé los precios de cada tienda para optimizar tus compras.</p>`;
+    : `<p class="small muted">Guarda tus tickets (escribiéndolos o pegándolos) y aprenderé los precios de cada tienda para optimizar tus compras.</p>`;
   $("#ticketsList").innerHTML = mine.length ? `<div class="tx-list">${mine.map((t) => `
     <button class="tx" data-ticket="${t.id}">
       <span class="tx-icon expense">🧾</span>
@@ -641,24 +644,8 @@ function openTicketSheet(t = null) {
   delete $("#ticketTotal").dataset.touched;
   $("#ticketAsExpense").checked = t ? !!t.txId : true;
   $("#ticketDelete").hidden = !t;
-  $("#scanStatus").hidden = true;
   updateTicketPreview();
   openSheet("#ticketBackdrop");
-}
-
-let tesseractLoading = null;
-function loadTesseract() {
-  if (window.Tesseract) return Promise.resolve();
-  if (!tesseractLoading) {
-    tesseractLoading = new Promise((res, rej) => {
-      const s = document.createElement("script");
-      s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
-      s.onload = res;
-      s.onerror = () => { tesseractLoading = null; rej(new Error("sin conexión")); };
-      document.head.appendChild(s);
-    });
-  }
-  return tesseractLoading;
 }
 
 /* ---------- Mis productos: crear / editar ---------- */
@@ -757,9 +744,6 @@ document.addEventListener("click", (e) => {
 
   const sp = el.closest("[data-shop]");
   if (sp) { shopPane = sp.dataset.shop; renderShop(); return; }
-
-  const trip = el.closest("[data-trip]");
-  if (trip) { activeProfile().shop.trip = +trip.dataset.trip; save(); renderShop(); return; }
 
   const pf = el.closest("[data-price-for]");
   if (pf) { openProductSheet(null, pf.dataset.priceFor); return; }
@@ -913,28 +897,6 @@ $("#ticketText").addEventListener("input", updateTicketPreview);
 $("#ticketTotal").addEventListener("input", (e) => (e.target.dataset.touched = "1"));
 $("#ticketCancel").addEventListener("click", () => closeSheet("#ticketBackdrop"));
 
-$("#ticketPhoto").addEventListener("change", async (e) => {
-  const file = e.target.files[0];
-  e.target.value = "";
-  if (!file) return;
-  const st = $("#scanStatus");
-  st.hidden = false;
-  st.textContent = "Cargando el lector de tickets…";
-  try {
-    await loadTesseract();
-    const { data } = await Tesseract.recognize(file, "spa", {
-      logger: (m) => { if (m.status === "recognizing text") st.textContent = `Leyendo ticket… ${Math.round(m.progress * 100)} %`; },
-    });
-    const ta = $("#ticketText");
-    ta.value = (ta.value ? ta.value + "\n" : "") + data.text;
-    updateTicketPreview();
-    const n = parseTicket(data.text).lines.length;
-    st.textContent = n ? `✅ He leído ${n} productos. Revisa y corrige lo que haga falta.` : "No he podido leer bien el ticket; prueba con más luz o escríbelo.";
-  } catch {
-    st.textContent = "No se pudo usar el escáner (¿sin conexión?). Puedes escribir o pegar el ticket.";
-  }
-});
-
 $("#ticketDelete").addEventListener("click", () => {
   const t = state.tickets.find((x) => x.id === editingTicketId);
   if (!t || !confirm("¿Eliminar este ticket y sus precios?")) return;
@@ -980,7 +942,11 @@ $("#ticketForm").addEventListener("submit", (e) => {
     const tx = t.txId && state.tx.find((x) => x.id === t.txId);
     const data = { type: "expense", category: "super", note: `Compra ${store}`, amount: total, date };
     if (tx) Object.assign(tx, data);
-    else { const nt = { id: uid(), profileId: p.id, createdAt: Date.now(), ticketId: t.id, ...data }; state.tx.push(nt); t.txId = nt.id; }
+    else {
+      const account = findAccount(state.lastAccount) ? state.lastAccount : null;
+      const nt = { id: uid(), profileId: p.id, createdAt: Date.now(), ticketId: t.id, account, ...data };
+      state.tx.push(nt); t.txId = nt.id;
+    }
   } else if (t.txId) {
     state.tx = state.tx.filter((x) => x.id !== t.txId);
     t.txId = null;

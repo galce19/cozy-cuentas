@@ -43,6 +43,7 @@
     <main>
       <!-- INICIO -->
       <section class="view active" id="view-home">
+        <div class="card backup-banner" id="backupBanner" hidden></div>
         <div class="card balance-card">
           <p class="muted small">Balance del mes</p>
           <p class="balance" id="balance">0,00 €</p>
@@ -62,6 +63,7 @@
           </div>
           <div class="savings" id="savingsRow" data-goto="balance" role="button"></div>
           <p class="forecast small" id="forecastText" hidden></p>
+          <div id="homeAlerts"></div>
         </div>
 
         <div class="card" id="todayCard" hidden>
@@ -72,6 +74,32 @@
           <div id="todayMeals"></div>
         </div>
 
+        <div class="home-links">
+          <button class="home-link" data-goto="list"><span>📒</span><b>Movimientos</b><span class="small muted" id="homeListSub">Buscar y filtrar</span></button>
+          <button class="home-link" data-goto="balance"><span>📊</span><b>Balance y metas</b><span class="small muted" id="homeBalanceSub">Gráficos y ahorro</span></button>
+        </div>
+      </section>
+
+      <!-- MOVIMIENTOS -->
+      <section class="view" id="view-list">
+        <input class="search" id="searchInput" type="search" placeholder="🔍  Buscar (ej. Mercadona, cena, Netflix…)" />
+        <div class="segmented" id="filterSeg">
+          <button class="seg active" data-filter="all">Todo</button>
+          <button class="seg" data-filter="income">Ingresos</button>
+          <button class="seg" data-filter="expense">Gastos</button>
+        </div>
+        <div class="filter-row">
+          <select class="input mini" id="periodFilter" aria-label="Periodo">
+            <option value="month">Este mes</option>
+            <option value="3m">Últimos 3 meses</option>
+            <option value="year">Este año</option>
+            <option value="all">Todo</option>
+          </select>
+          <select class="input mini" id="catFilter" aria-label="Categoría"></select>
+          <select class="input mini" id="accFilter" aria-label="Cuenta" hidden></select>
+        </div>
+        <div class="list-summary" id="listSummary"></div>
+
         <div class="card" id="debtsCard" hidden>
           <div class="card-head">
             <h2>🤝 Cuentas pendientes</h2>
@@ -79,47 +107,12 @@
           <div id="debtsList"></div>
         </div>
 
-        <div class="card" id="upcomingCard">
-          <div class="card-head">
-            <h2>🔁 Próximos periódicos</h2>
-            <button class="link-btn" id="newRecurringBtn">＋ Nuevo</button>
-          </div>
+        <details class="card fold" id="upcomingCard">
+          <summary><b>🔁 Próximos periódicos</b> <span class="small muted" id="upcomingCount"></span></summary>
           <div id="upcomingList"></div>
-        </div>
+          <button class="btn soft full" id="newRecurringBtn">＋ Nuevo periódico</button>
+        </details>
 
-        <div class="section-head">
-          <h2>Últimos movimientos</h2>
-          <button class="link-btn" data-goto="list">Ver todo</button>
-        </div>
-        <div id="recentList" class="tx-list"></div>
-
-        <div class="card mt">
-          <h2>Gastos por categoría</h2>
-          <div id="donutWrap" class="donut-wrap"></div>
-          <div id="catBars"></div>
-        </div>
-        <div class="card">
-          <div class="card-head">
-            <h2>Últimos 6 meses</h2>
-            <button class="link-btn" data-goto="balance">Balance anual →</button>
-          </div>
-          <div id="monthsChart" class="months-chart"></div>
-          <div class="legend">
-            <span><i class="dot income-bg"></i>Ingresos</span>
-            <span><i class="dot expense-bg"></i>Gastos</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- MOVIMIENTOS -->
-      <section class="view" id="view-list">
-        <div class="segmented" id="filterSeg">
-          <button class="seg active" data-filter="all">Todo</button>
-          <button class="seg" data-filter="income">Ingresos</button>
-          <button class="seg" data-filter="expense">Gastos</button>
-        </div>
-        <input class="search" id="searchInput" type="search" placeholder="🔍  Buscar…" />
-        <button class="btn soft full balance-link" data-goto="balance">📅 Ver balance por meses y años</button>
         <div id="fullList"></div>
       </section>
 
@@ -131,6 +124,33 @@
           <button class="icon-btn" id="nextYear" aria-label="Año siguiente">›</button>
         </div>
         <div class="card balance-card" id="yearSummary"></div>
+        <div class="card">
+          <div class="card-head">
+            <h2>🎯 Metas de ahorro</h2>
+            <button class="link-btn" id="addGoalBtn">＋ Nueva</button>
+          </div>
+          <div id="goalsList"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Gastos por categoría</h2>
+            <div class="mini-switch">
+              <button class="icon-btn sm" id="catPrev" aria-label="Mes anterior">‹</button>
+              <span id="catMonthLabel"></span>
+              <button class="icon-btn sm" id="catNext" aria-label="Mes siguiente">›</button>
+            </div>
+          </div>
+          <div id="donutWrap" class="donut-wrap"></div>
+          <div id="catBars"></div>
+        </div>
+        <div class="card">
+          <h2>Últimos 6 meses</h2>
+          <div id="monthsChart" class="months-chart"></div>
+          <div class="legend">
+            <span><i class="dot income-bg"></i>Ingresos</span>
+            <span><i class="dot expense-bg"></i>Gastos</span>
+          </div>
+        </div>
         <div class="card">
           <h2>Balance de cada mes</h2>
           <div class="div-chart" id="yearChart"></div>
@@ -199,14 +219,9 @@
             <div class="stepper-row">
               <span class="small strong">Hago la compra</span>
               <select class="input mini" id="shopMode">
-                <option value="weekly">1 vez por semana</option>
-                <option value="twice">2 veces por semana</option>
+                <option value="weekly">Cada semana</option>
                 <option value="biweekly">Cada 2 semanas</option>
               </select>
-            </div>
-            <div class="segmented mt-s" id="tripSeg" hidden>
-              <button class="seg active" data-trip="0">Lun → Jue</button>
-              <button class="seg" data-trip="1">Vie → Dom</button>
             </div>
           </div>
           <div class="card optimize" id="optimizeCard"></div>
@@ -251,30 +266,54 @@
           </div>
           <p class="small muted mt-s">"Auto" sigue el modo de tu móvil.</p>
         </div>
+        <div class="card" id="backupCard">
+          <h2>🛟 Copia de seguridad</h2>
+          <p class="small muted">Tus datos viven solo en este móvil. Guarda una copia en Drive, iCloud, tu correo o donde quieras: si cambias o pierdes el móvil, la restauras y lo recuperas todo.</p>
+          <p class="small strong mt-s" id="backupStatus"></p>
+          <button class="btn full" id="exportBtn">💾 Guardar copia ahora</button>
+          <div class="stepper-row">
+            <span class="small">Recordármelo</span>
+            <select class="input mini" id="backupEvery">
+              <option value="7">Cada semana</option>
+              <option value="14">Cada 2 semanas</option>
+              <option value="30">Cada mes</option>
+              <option value="0">Nunca</option>
+            </select>
+          </div>
+          <label class="btn soft full">📂 Restaurar una copia<input type="file" id="importInput" accept="application/json,.json" hidden /></label>
+        </div>
         <div class="card">
-          <h2>Movimientos periódicos</h2>
+          <h2>💳 Mis cuentas</h2>
+          <p class="small muted">Opcional: indica de dónde sale o a dónde va el dinero (banco, efectivo, tarjeta…) para cuadrar cada saldo.</p>
+          <div id="accountsManage"></div>
+          <button class="btn soft full" id="addAccountBtn">＋ Nueva cuenta</button>
+        </div>
+        <div class="card">
+          <h2>🏷️ Categorías</h2>
+          <p class="small muted">Crea las tuyas (gimnasio, hijos, coche…). También puedes hacerlo al apuntar un movimiento.</p>
+          <div id="catsManage"></div>
+          <button class="btn soft full" id="addCatBtn">＋ Nueva categoría</button>
+        </div>
+        <div class="card">
+          <h2>🧺 Presupuestos</h2>
+          <p class="small muted">Límite de gasto al mes (vacío o 0 = sin límite). Te aviso al llegar al 80 %.</p>
+          <label class="field"><span class="label">Total del mes</span>
+            <input type="number" inputmode="decimal" min="0" step="1" id="budgetInput" class="input" placeholder="Sin límite" />
+          </label>
+          <details class="fold-inner" id="catBudgetFold">
+            <summary>Por categoría <span class="small muted" id="catBudgetCount"></span></summary>
+            <div id="catBudgets"></div>
+          </details>
+          <button class="btn full" id="saveBudget">Guardar presupuestos</button>
+        </div>
+        <div class="card">
+          <h2>🔁 Movimientos periódicos</h2>
           <p class="small muted">Se apuntan solos cuando llega la fecha (nómina, alquiler, suscripciones…).</p>
           <div id="recurringManage"></div>
           <button class="btn soft full" id="addRecurringBtn">＋ Nuevo periódico</button>
         </div>
-        <div class="card">
-          <h2>Presupuesto mensual</h2>
-          <p class="small muted">Límite de gasto para la persona activa (0 = sin límite).</p>
-          <div class="amount-row">
-            <input type="number" inputmode="decimal" min="0" step="1" id="budgetInput" class="input" placeholder="0" />
-            <button class="btn" id="saveBudget">Guardar</button>
-          </div>
-        </div>
-        <div class="card">
-          <h2>Copia de seguridad</h2>
-          <p class="small muted">Los datos se guardan solo en este dispositivo. Exporta para no perderlos.</p>
-          <div class="btn-row">
-            <button class="btn soft" id="exportBtn">⬇ Exportar</button>
-            <label class="btn soft">⬆ Importar<input type="file" id="importInput" accept="application/json" hidden /></label>
-          </div>
-          <button class="btn danger-soft full" id="resetBtn">Borrar todos los datos</button>
-        </div>
-        <p class="small muted center">Cozy Cuentas · versión alfa 0.2</p>
+        <button class="btn danger-soft full" id="resetBtn">Borrar todos los datos</button>
+        <p class="small muted center">Cozy Cuentas · versión alfa 0.3</p>
       </section>
     </main>
 
@@ -336,6 +375,10 @@
       <datalist id="peopleList"></datalist>
       <p class="label">Categoría</p>
       <div class="cat-grid" id="catGrid"></div>
+      <div id="accWrap" hidden>
+        <p class="label">Cuenta</p>
+        <div class="chips" id="accChips"></div>
+      </div>
       <label class="field">
         <span class="label">Descripción</span>
         <input class="input" id="txNote" maxlength="60" placeholder="Ej. café con Laura" />
@@ -399,7 +442,8 @@
       <div class="emoji-grid" id="emojiGrid"></div>
 
       <details class="profile-more" id="profMore">
-        <summary>🌿 Mis datos, horario y alimentación <span class="small muted">(opcional)</span></summary>
+        <summary>🌿 Mis datos y alimentación <span class="small muted">(opcional)</span></summary>
+        <p class="small muted mt-s">Solo lo necesario para calcular tus calorías y proteína y preparar la compra.</p>
 
         <p class="label">Datos personales</p>
         <div class="grid-2">
@@ -436,17 +480,6 @@
         </label>
         <div class="note-box" id="pfSummary" hidden></div>
 
-        <p class="label">Horario</p>
-        <div class="grid-2">
-          <label class="field"><span class="label">Me levanto</span><input class="input" type="time" id="pfWake" /></label>
-          <label class="field"><span class="label">Me acuesto</span><input class="input" type="time" id="pfSleep" /></label>
-          <label class="field"><span class="label">Trabajo / estudio de</span><input class="input" type="time" id="pfWorkFrom" /></label>
-          <label class="field"><span class="label">hasta</span><input class="input" type="time" id="pfWorkTo" /></label>
-        </div>
-        <p class="label">Días que trabajo / estudio</p>
-        <div class="chips" id="pfWorkDays"></div>
-        <p class="label">Hora de cada comida</p>
-        <div class="grid-2" id="pfMealTimes"></div>
         <label class="field"><span class="label">Día que suelo hacer la compra</span>
           <select class="input" id="pfShopDay">
             <option value="0">Lunes</option><option value="1">Martes</option><option value="2">Miércoles</option><option value="3">Jueves</option>
@@ -573,12 +606,8 @@ Martes
           <input class="input" type="date" id="ticketDate" required />
         </label>
       </div>
-      <label class="btn soft full" id="scanLabel">📷 Escanear foto del ticket (beta)
-        <input type="file" accept="image/*" capture="environment" id="ticketPhoto" hidden />
-      </label>
-      <p class="small muted center" id="scanStatus" hidden></p>
       <label class="field">
-        <span class="label">Productos — uno por línea: <i>producto precio</i></span>
+        <span class="label">Productos — uno por línea: <i>producto precio</i>. Si tu súper te da el ticket digital, cópialo y pégalo aquí.</span>
         <textarea class="input" id="ticketText" rows="8" placeholder="LECHE ENTERA 1L 0,89&#10;2 x PLATANO 1,20&#10;ARROZ REDONDO 1KG 1,15"></textarea>
       </label>
       <p class="small" id="ticketPreview"></p>
@@ -593,6 +622,92 @@ Martes
       <div class="btn-row">
         <button type="button" class="btn danger-soft" id="ticketDelete" hidden>Eliminar</button>
         <button type="button" class="btn soft" id="ticketCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ===== Hoja: categoría propia ===== -->
+  <div class="sheet-backdrop" id="catBackdrop">
+    <form class="sheet" id="catForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="catFormTitle">Nueva categoría</h2>
+      <div class="segmented" id="catTypeSeg">
+        <button type="button" class="seg active" data-ctype="expense">Gasto</button>
+        <button type="button" class="seg" data-ctype="income">Ingreso</button>
+      </div>
+      <div class="amount-row">
+        <label class="field emoji-field"><span class="label">Icono</span>
+          <input class="input center-text" id="catEmoji" maxlength="4" placeholder="🏷️" />
+        </label>
+        <label class="field grow"><span class="label">Nombre</span>
+          <input class="input" id="catName" maxlength="16" required placeholder="Ej. Gimnasio" />
+        </label>
+      </div>
+      <div class="emoji-grid small-grid" id="catEmojiGrid"></div>
+      <div class="btn-row">
+        <button type="button" class="btn danger-soft" id="catDelete" hidden>Eliminar</button>
+        <button type="button" class="btn soft" id="catCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ===== Hoja: cuenta ===== -->
+  <div class="sheet-backdrop" id="accBackdrop">
+    <form class="sheet" id="accForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="accFormTitle">Nueva cuenta</h2>
+      <div class="chips" id="accPresets"></div>
+      <div class="amount-row">
+        <label class="field emoji-field"><span class="label">Icono</span>
+          <input class="input center-text" id="accEmoji" maxlength="4" placeholder="🏦" />
+        </label>
+        <label class="field grow"><span class="label">Nombre</span>
+          <input class="input" id="accName" maxlength="20" required placeholder="Ej. Banco" />
+        </label>
+      </div>
+      <label class="field"><span class="label">Saldo antes de empezar a usar la app (€)</span>
+        <input class="input" id="accInitial" inputmode="decimal" placeholder="0" />
+      </label>
+      <p class="small muted">El saldo de la cuenta = este saldo inicial + ingresos − gastos apuntados en ella.</p>
+      <div class="btn-row">
+        <button type="button" class="btn danger-soft" id="accDelete" hidden>Eliminar</button>
+        <button type="button" class="btn soft" id="accCancel">Cancelar</button>
+        <button type="submit" class="btn">Guardar</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- ===== Hoja: meta de ahorro ===== -->
+  <div class="sheet-backdrop" id="goalBackdrop">
+    <form class="sheet" id="goalForm" autocomplete="off">
+      <div class="grabber"></div>
+      <h2 id="goalFormTitle">Nueva meta</h2>
+      <div class="amount-row">
+        <label class="field emoji-field"><span class="label">Icono</span>
+          <input class="input center-text" id="goalEmoji" maxlength="4" placeholder="🎯" />
+        </label>
+        <label class="field grow"><span class="label">¿Para qué ahorras?</span>
+          <input class="input" id="goalName" maxlength="30" required placeholder="Ej. Vacaciones" />
+        </label>
+      </div>
+      <div class="emoji-grid small-grid" id="goalEmojiGrid"></div>
+      <div class="grid-2">
+        <label class="field"><span class="label">Objetivo (€)</span>
+          <input class="input" id="goalTarget" inputmode="decimal" required placeholder="1200" />
+        </label>
+        <label class="field"><span class="label">Para cuándo (opcional)</span>
+          <input class="input" type="date" id="goalDeadline" />
+        </label>
+      </div>
+      <label class="field"><span class="label">Ya tengo ahorrado (€)</span>
+        <input class="input" id="goalSaved" inputmode="decimal" placeholder="0" />
+      </label>
+      <p class="small muted" id="goalHint"></p>
+      <div class="btn-row">
+        <button type="button" class="btn danger-soft" id="goalDelete" hidden>Eliminar</button>
+        <button type="button" class="btn soft" id="goalCancel">Cancelar</button>
         <button type="submit" class="btn">Guardar</button>
       </div>
     </form>

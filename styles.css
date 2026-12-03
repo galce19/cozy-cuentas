@@ -542,3 +542,67 @@ button.price-tag { cursor: pointer; }
 input[type=number]::-webkit-outer-spin-button,
 input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 input[type=number] { -moz-appearance: textfield; }
+
+/* =========================================================
+   v0.3 · copias, filtros, metas, cuentas, categorías y presupuestos
+   ========================================================= */
+.backup-banner { background: var(--expense-soft); }
+.banner-row { display: flex; align-items: flex-start; gap: 10px; }
+.banner-icon { font-size: 1.6rem; line-height: 1; }
+.soft-x { background: var(--glass); color: var(--muted); }
+.backup-banner .btn.full { margin-top: 12px; }
+
+.alert-line {
+  display: block; width: 100%; text-align: left; margin-top: 8px; padding: 9px 12px;
+  border-radius: 14px; background: var(--glass); font-size: .84rem; line-height: 1.4;
+}
+.alert-line.over { background: var(--expense-soft); color: var(--expense-ink); }
+
+.home-links { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.home-link {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  background: var(--card); border-radius: 20px; padding: 14px; box-shadow: var(--shadow);
+}
+.home-link > span:first-child { font-size: 1.5rem; margin-bottom: 4px; }
+.home-link:active { transform: scale(.98); }
+
+.filter-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.filter-row .input.mini { flex: 1 1 30%; min-width: 0; font-size: .82rem; }
+.list-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: .85rem; margin: 0 4px 12px; }
+.list-summary span { white-space: nowrap; }
+.acc-bal { flex-basis: 100%; }
+.list-summary .link-btn { margin-left: auto; }
+
+details.fold summary, .fold-inner summary { cursor: pointer; list-style: none; }
+details.fold summary::-webkit-details-marker, .fold-inner summary::-webkit-details-marker { display: none; }
+details.fold summary::after, .fold-inner summary::after { content: " ▾"; color: var(--muted); }
+details.fold[open] summary::after, .fold-inner[open] summary::after { content: " ▴"; }
+details.fold[open] summary { margin-bottom: 8px; }
+.fold-inner { margin-top: 10px; background: var(--bg); border-radius: 14px; padding: 10px 12px; }
+.fold-inner summary { font-weight: 800; font-size: .9rem; }
+.budget-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: .9rem; font-weight: 700; border-top: 1px solid var(--line); }
+.fold-inner summary + .budget-row { margin-top: 8px; }
+.budget-row .input { width: 96px; padding: 8px 10px; text-align: right; }
+
+.mini-switch { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: .85rem; white-space: nowrap; }
+.icon-btn.sm { width: 28px; height: 28px; font-size: 1rem; box-shadow: none; background: var(--soft); }
+
+.goal { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.goal:first-child { border-top: none; padding-top: 0; }
+.goal-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.goal-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.goal .progress { display: block; margin: 0; height: 8px; }
+.goal .progress-bar { display: block; background: var(--accent); }
+.goal .progress-bar.done { background: var(--income); }
+
+.cat-bar-fill.budget { background: var(--income); }
+.cat-bar-fill.budget.warn { background: #F1D08B; }
+.cat-bar-fill.budget.over { background: var(--expense); }
+.cat-bar .small.muted { margin-top: 3px; }
+
+.cat.add-cat { border: 2px dashed var(--border2); background: transparent; }
+.emoji-field { width: 76px; flex: 0 0 76px !important; }
+.center-text { text-align: center; font-size: 1.3rem; padding: 8px; }
+.small-grid { grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 4px 0 8px; }
+.small-grid .emoji-opt { font-size: 1.15rem; border-radius: 10px; }
+.mini-icon.soft-icon { background: var(--soft); }

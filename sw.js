@@ -1,7 +1,7 @@
 /* Cozy Cuentas · service worker
    Permite instalar la app y usarla sin conexión.
    Estrategia: primero la red (para recibir siempre la última versión) y, si no hay conexión, la copia guardada. */
-const CACHE = "cozy-cuentas-v3";
+const CACHE = "cozy-cuentas-v4";
 const SHELL = [
   "./", "./index.html", "./styles.css", "./data.js", "./app.js", "./food.js",
   "./manifest.json", "./icon.svg", "./icons/icon-192.png", "./icons/icon-512.png",
@@ -26,7 +26,7 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
   const isFont = url.hostname.includes("fonts.googleapis.com") || url.hostname.includes("fonts.gstatic.com");
-  if (!sameOrigin && !isFont) return; // el escáner de tickets (CDN) va directo a la red
+  if (!sameOrigin && !isFont) return; // el resto de dominios va directo a la red
 
   e.respondWith(
     fetch(req)

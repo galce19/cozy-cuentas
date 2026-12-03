@@ -21,7 +21,10 @@ const todayISO = () => toISO(new Date());
 const parseISO = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 const escapeHTML = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const findCat = (type, id) => CATEGORIES[type].find((c) => c.id === id) || { e: "🫧", n: "Otros" };
+// Categorías fijas + las que crea el usuario
+const allCats = (type) => [...CATEGORIES[type], ...(state.categories || []).filter((c) => c.type === type)];
+const findCat = (type, id) => allCats(type).find((c) => c.id === id) || { e: "🫧", n: "Otros" };
+const findAccount = (id) => (id && state.accounts.find((a) => a.id === id)) || null;
 const shortDate = (iso) => parseISO(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -93,6 +96,15 @@ currentMonth.setDate(1);
 let balanceYear = new Date().getFullYear();
 let listFilter = "all";
 let searchTerm = "";
+let periodFilter = "month"; // month | 3m | year | all
+let catFilter = "";
+let accFilter = ""; // "" todas · "none" sin cuenta · id
+let txAcc = null;
+let editingCatId = null;
+let catType = "expense";
+let catFromTx = false;
+let editingAccId = null;
+let editingGoalId = null;
 let editingTxId = null;
 let editingRuleId = null;
 let sheetMode = "new"; // new | edit | rule
@@ -104,9 +116,9 @@ let profEmoji = PROFILE_EMOJIS[0];
 
 function defaultProfile(name = "Yo", emoji = "🐻") {
   return {
-    id: uid(), name, emoji, budget: 0, dietId: null,
-    info: { workDays: [0, 1, 2, 3, 4], mealTimes: {}, prefs: [], shopDay: 5, activity: "1.375", goal: "keep" },
-    shop: { mode: "weekly", trip: 0, checked: {}, extras: [] },
+    id: uid(), name, emoji, budget: 0, catBudgets: {}, dietId: null,
+    info: { prefs: [], shopDay: 5, activity: "1.375", goal: "keep" },
+    shop: { mode: "weekly", checked: {}, extras: [] },
   };
 }
 
@@ -126,6 +138,11 @@ function migrate(data) {
   data.diets ||= [];
   data.tickets ||= [];
   data.products ||= [];
+  data.categories ||= [];
+  data.accounts ||= [];
+  data.goals ||= [];
+  data.lastBackup ||= null;
+  if (data.backupEvery === undefined) data.backupEvery = 14;
   // v0.2 guardaba precios sueltos: se agrupan en productos (uno por nombre, un precio por súper)
   if (Array.isArray(data.prices) && data.prices.length) {
     [...data.prices].sort((a, b) => a.date.localeCompare(b.date)).forEach((pr) => {
@@ -148,7 +165,12 @@ function migrate(data) {
     const d = defaultProfile();
     p.info = { ...d.info, ...(p.info || {}) };
     p.shop = { ...d.shop, ...(p.shop || {}) };
+    p.catBudgets ||= {};
     if (p.dietId === undefined) p.dietId = null;
+    // v0.3: la compra es semanal o quincenal, y el perfil ya no guarda horarios
+    if (p.shop.mode === "twice") p.shop.mode = "weekly";
+    delete p.shop.trip;
+    ["wake", "sleep", "workFrom", "workTo", "workDays", "mealTimes"].forEach((k) => delete p.info[k]);
   });
   return data;
 }
@@ -185,7 +207,7 @@ function generateRecurring() {
     while (next <= today && (!r.end || next <= r.end) && guard++ < 500) {
       state.tx.push({
         id: uid(), profileId: r.profileId, createdAt: Date.now(), recurringId: r.id,
-        type: r.type, amount: r.amount, category: r.category, note: r.note, date: next,
+        type: r.type, amount: r.amount, category: r.category, note: r.note, date: next, account: r.account || null,
       });
       r.count++;
       created++;
@@ -229,13 +251,15 @@ function render() {
 function txRow(t) {
   const c = findCat(t.type, t.category);
   const sign = t.type === "income" ? "+" : "−";
+  const acc = findAccount(t.account);
   const badges = (t.recurringId ? "🔁 " : "") + (t.shared ? `👥 de ${fmt(t.shared.total)} · ` : "");
+  const yearTxt = t.date.slice(0, 4) !== String(new Date().getFullYear()) ? ` ${t.date.slice(0, 4)}` : "";
   return `
     <button class="tx" data-tx="${t.id}">
       <span class="tx-icon ${t.type}">${c.e}</span>
       <span class="tx-body">
         <span class="tx-title">${escapeHTML(t.note || c.n)}</span>
-        <span class="tx-sub">${badges}${c.n} · ${shortDate(t.date)}</span>
+        <span class="tx-sub">${badges}${escapeHTML(c.n)} · ${shortDate(t.date)}${yearTxt}${acc ? ` · ${acc.e} ${escapeHTML(acc.n)}` : ""}</span>
       </span>
       <span class="tx-amt ${t.type}">${sign}${fmt(t.amount)}</span>
     </button>`;
@@ -243,6 +267,46 @@ function txRow(t) {
 
 const emptyBox = (msg, icon = "🍵") => `<div class="empty"><span class="big">${icon}</span>${msg}</div>`;
 const sortTx = (a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0);
+
+/* ---------- Presupuestos por categoría ---------- */
+function budgetStatus(d = currentMonth) {
+  const limits = activeProfile().catBudgets || {};
+  const spent = {};
+  monthTx(d).filter((t) => t.type === "expense").forEach((t) => (spent[t.category] = (spent[t.category] || 0) + t.amount));
+  return Object.entries(limits)
+    .filter(([, v]) => v > 0)
+    .map(([id, limit]) => ({ id, limit, spent: round2(spent[id] || 0), cat: findCat("expense", id) }))
+    .map((b) => ({ ...b, pct: b.spent / b.limit }));
+}
+
+// Aviso al apuntar un gasto si se acerca o pasa del límite de su categoría (o del total)
+function budgetWarning(category, date) {
+  const d = parseISO(date);
+  const b = budgetStatus(d).find((x) => x.id === category);
+  if (b && b.pct >= 1) return `🚨 Te has pasado ${fmt(round2(b.spent - b.limit))} en ${b.cat.n}`;
+  if (b && b.pct >= 0.8) return `⚠️ Llevas el ${Math.round(b.pct * 100)} % del presupuesto de ${b.cat.n}`;
+  const total = activeProfile().budget || 0;
+  if (total > 0) {
+    const exp = totals(monthTx(d)).expense;
+    if (exp >= total) return `🚨 Te has pasado del presupuesto del mes`;
+    if (exp >= total * 0.8) return `⚠️ Llevas el ${Math.round((exp / total) * 100)} % del presupuesto del mes`;
+  }
+  return null;
+}
+
+/* ---------- Copia de seguridad ---------- */
+const daysSince = (iso) => Math.floor((parseISO(todayISO()) - parseISO(iso)) / 864e5);
+function backupDue() {
+  const every = +state.backupEvery;
+  if (!every || profileTx().length < 5) return false;
+  if (state.backupSnooze && daysSince(state.backupSnooze) < 3) return false;
+  return !state.lastBackup || daysSince(state.lastBackup) >= every;
+}
+function backupText() {
+  if (!state.lastBackup) return "Todavía no has guardado ninguna copia.";
+  const n = daysSince(state.lastBackup);
+  return `Última copia: ${n === 0 ? "hoy" : n === 1 ? "ayer" : `hace ${n} días`} (${shortDate(state.lastBackup)})`;
+}
 
 function renderHome() {
   const list = monthTx();
@@ -253,6 +317,19 @@ function renderHome() {
   balEl.classList.toggle("neg", bal < 0);
   $("#sumIncome").textContent = fmt(income);
   $("#sumExpense").textContent = fmt(expense);
+
+  // Aviso de copia de seguridad
+  const bb = $("#backupBanner");
+  bb.hidden = !backupDue();
+  if (!bb.hidden) {
+    bb.innerHTML = `<div class="banner-row">
+      <span class="banner-icon">🛟</span>
+      <span class="grow"><b>${state.lastBackup ? `Hace ${daysSince(state.lastBackup)} días que no guardas copia` : "Aún no has guardado ninguna copia"}</b><br>
+      <span class="small muted">Tus datos solo están en este móvil. Guárdalos en Drive, iCloud o tu correo.</span></span>
+      <button class="x-btn soft-x" id="backupSnooze" aria-label="Más tarde">×</button>
+    </div>
+    <button class="btn full" data-backup>💾 Guardar copia</button>`;
+  }
 
   // Progreso: presupuesto si existe, si no % gastado de los ingresos
   const budget = activeProfile().budget || 0;
@@ -298,28 +375,23 @@ function renderHome() {
     } else fc.hidden = true;
   } else fc.hidden = true;
 
-  // Próximos periódicos
-  $("#upcomingList").innerHTML = up.length
-    ? up.slice(0, 5).map((u) => {
-        const c = findCat(u.rule.type, u.rule.category);
-        const days = Math.round((parseISO(u.date) - parseISO(todayISO())) / 864e5);
-        const when = days === 0 ? "hoy" : days === 1 ? "mañana" : `en ${days} días`;
-        return `<button class="mini-row" data-rule="${u.rule.id}">
-          <span class="mini-icon ${u.rule.type}">${c.e}</span>
-          <span class="grow"><b>${escapeHTML(u.rule.note || c.n)}</b><br><span class="small muted">${shortDate(u.date)} · ${when}</span></span>
-          <span class="tx-amt ${u.rule.type}">${u.rule.type === "income" ? "+" : "−"}${fmt(u.rule.amount)}</span>
-        </button>`;
-      }).join("")
-    : `<p class="small muted">Añade tu nómina, alquiler o suscripciones y se apuntarán solos cada mes.</p>`;
+  // Avisos: presupuestos al límite y cuentas pendientes con otras personas
+  const alerts = budgetStatus().filter((b) => b.pct >= 0.8).sort((a, b) => b.pct - a.pct).map((b) =>
+    `<button class="alert-line ${b.pct >= 1 ? "over" : ""}" data-goto="balance">${b.pct >= 1 ? "🚨" : "⚠️"} ${b.cat.e} ${escapeHTML(b.cat.n)}: <b>${fmt(b.spent)}</b> de ${fmt(b.limit)}${b.pct >= 1 ? ` · te has pasado ${fmt(round2(b.spent - b.limit))}` : ""}</button>`);
+  const groups = debtGroups();
+  if (groups.length) {
+    const owed = round2(groups.reduce((s, [, g]) => s + Math.max(0, g.total), 0));
+    const owe = round2(groups.reduce((s, [, g]) => s + Math.max(0, -g.total), 0));
+    const parts = [owed ? `te deben <b class="income-ink">${fmt(owed)}</b>` : "", owe ? `debes <b class="expense-ink">${fmt(owe)}</b>` : ""].filter(Boolean);
+    if (parts.length) alerts.push(`<button class="alert-line" data-goto="list">🤝 ${capitalize(parts.join(" · "))} →</button>`);
+  }
+  $("#homeAlerts").innerHTML = alerts.join("");
 
-  renderDebts();
-
-  const recent = [...list].sort(sortTx).slice(0, 6);
-  $("#recentList").outerHTML = recent.length
-    ? `<div id="recentList" class="tx-list">${recent.map(txRow).join("")}</div>`
-    : `<div id="recentList">${emptyBox("Aún no hay movimientos este mes.<br>Pulsa <b>＋</b> para añadir el primero.")}</div>`;
-
-  renderStats();
+  // Accesos
+  const n = list.length;
+  $("#homeListSub").textContent = n ? `${n} este mes · buscar y filtrar` : "Buscar y filtrar";
+  const g = state.goals.filter((x) => x.saved < x.target).length;
+  $("#homeBalanceSub").textContent = g ? `${g} meta${g > 1 ? "s" : ""} en marcha` : "Gráficos y metas";
 }
 
 function debtGroups() {
@@ -354,21 +426,101 @@ function renderDebts() {
   $("#peopleList").innerHTML = people.map((p) => `<option value="${escapeHTML(p)}">`).join("");
 }
 
-function renderList() {
-  let list = monthTx();
+function renderUpcoming() {
+  const up = upcomingRecurring(40);
+  $("#upcomingCount").textContent = up.length ? `(${up.length} en las próximas semanas)` : "";
+  $("#upcomingList").innerHTML = up.length
+    ? up.slice(0, 8).map((u) => {
+        const c = findCat(u.rule.type, u.rule.category);
+        const days = Math.round((parseISO(u.date) - parseISO(todayISO())) / 864e5);
+        const when = days === 0 ? "hoy" : days === 1 ? "mañana" : `en ${days} días`;
+        return `<button class="mini-row" data-rule="${u.rule.id}">
+          <span class="mini-icon ${u.rule.type}">${c.e}</span>
+          <span class="grow"><b>${escapeHTML(u.rule.note || c.n)}</b><br><span class="small muted">${shortDate(u.date)} · ${when}</span></span>
+          <span class="tx-amt ${u.rule.type}">${u.rule.type === "income" ? "+" : "−"}${fmt(u.rule.amount)}</span>
+        </button>`;
+      }).join("")
+    : `<p class="small muted">Añade tu nómina, alquiler o suscripciones y se apuntarán solos.</p>`;
+}
+
+/* ---------- Movimientos: buscador y filtros ---------- */
+const accountBalance = (a) => round2((a.initial || 0) + profileTx().filter((t) => t.account === a.id)
+  .reduce((s, t) => s + (t.type === "income" ? t.amount : -t.amount), 0));
+
+function filteredTx() {
+  let list = profileTx();
+  const y = currentMonth.getFullYear();
+  if (periodFilter === "month") list = list.filter((t) => t.date.slice(0, 7) === monthKey(currentMonth));
+  else if (periodFilter === "3m") {
+    const from = toISO(new Date(y, currentMonth.getMonth() - 2, 1));
+    list = list.filter((t) => t.date >= from && t.date.slice(0, 7) <= monthKey(currentMonth));
+  } else if (periodFilter === "year") list = list.filter((t) => t.date.slice(0, 4) === String(y));
   if (listFilter !== "all") list = list.filter((t) => t.type === listFilter);
+  if (catFilter) list = list.filter((t) => t.category === catFilter);
+  if (accFilter === "none") list = list.filter((t) => !findAccount(t.account));
+  else if (accFilter) list = list.filter((t) => t.account === accFilter);
   if (searchTerm) {
-    const q = searchTerm.toLowerCase();
-    list = list.filter((t) => (t.note || "").toLowerCase().includes(q) || findCat(t.type, t.category).n.toLowerCase().includes(q));
+    const q = plainText(searchTerm);
+    list = list.filter((t) => {
+      const acc = findAccount(t.account);
+      const hay = plainText(`${t.note || ""} ${findCat(t.type, t.category).n} ${acc ? acc.n : ""} ${String(t.amount).replace(".", ",")}`);
+      return q.split(" ").every((w) => hay.includes(w));
+    });
   }
-  list.sort(sortTx);
-  if (!list.length) { $("#fullList").innerHTML = emptyBox("No hay movimientos que mostrar."); return; }
+  return list.sort(sortTx);
+}
+const plainText = (s) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").trim();
+
+function renderListFilters() {
+  const short = (d) => capitalize(d.toLocaleDateString("es-ES", { month: "short" }).replace(".", ""));
+  const y = currentMonth.getFullYear();
+  const pf = $("#periodFilter");
+  pf.options[0].text = `📅 ${short(currentMonth)} ${y}`;
+  pf.options[1].text = `📅 ${short(new Date(y, currentMonth.getMonth() - 2, 1))}–${short(currentMonth)}`;
+  pf.options[2].text = `📅 ${y}`;
+  pf.options[3].text = "📅 Todo";
+  pf.value = periodFilter;
+
+  const opt = (c) => `<option value="${c.id}" ${c.id === catFilter ? "selected" : ""}>${c.e} ${escapeHTML(c.n)}</option>`;
+  $("#catFilter").innerHTML = `<option value="">🏷️ Categoría</option>
+    <optgroup label="Gastos">${allCats("expense").map(opt).join("")}</optgroup>
+    <optgroup label="Ingresos">${allCats("income").map(opt).join("")}</optgroup>`;
+
+  const af = $("#accFilter");
+  af.hidden = !state.accounts.length;
+  if (!state.accounts.some((a) => a.id === accFilter) && accFilter !== "none") accFilter = "";
+  af.innerHTML = `<option value="">💳 Cuenta</option>` +
+    state.accounts.map((a) => `<option value="${a.id}" ${a.id === accFilter ? "selected" : ""}>${a.e} ${escapeHTML(a.n)}</option>`).join("") +
+    `<option value="none" ${accFilter === "none" ? "selected" : ""}>Sin cuenta</option>`;
+}
+
+function renderList() {
+  renderListFilters();
+  renderDebts();
+  renderUpcoming();
+  const list = filteredTx();
+  const t = totals(list);
+  const acc = findAccount(accFilter);
+  const filtering = searchTerm || catFilter || accFilter || listFilter !== "all" || periodFilter !== "month";
+  $("#listSummary").innerHTML = list.length || filtering ? `
+    <span><b>${list.length}</b> movimiento${list.length !== 1 ? "s" : ""}</span>
+    ${t.expense ? `<span class="expense-ink">−${fmt(round2(t.expense))}</span>` : ""}
+    ${t.income ? `<span class="income-ink">+${fmt(round2(t.income))}</span>` : ""}
+    ${acc ? `<span class="acc-bal">Saldo de ${acc.e} ${escapeHTML(acc.n)}: <b>${fmt(accountBalance(acc))}</b></span>` : ""}
+    ${filtering ? `<button class="link-btn" id="clearFilters">Quitar filtros</button>` : ""}` : "";
+  if (!list.length) {
+    $("#fullList").innerHTML = emptyBox(filtering ? "No hay movimientos con estos filtros." : "Aún no hay movimientos este mes.<br>Pulsa <b>＋</b> para añadir el primero.");
+    return;
+  }
 
   const groups = {};
   list.forEach((t) => (groups[t.date] = groups[t.date] || []).push(t));
+  const thisYear = String(new Date().getFullYear());
   $("#fullList").innerHTML = Object.entries(groups).map(([date, items]) => {
     const net = items.reduce((s, t) => s + (t.type === "income" ? t.amount : -t.amount), 0);
-    const label = capitalize(parseISO(date).toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" }));
+    const opts = { weekday: "long", day: "numeric", month: "long" };
+    if (date.slice(0, 4) !== thisYear) opts.year = "numeric";
+    const label = capitalize(parseISO(date).toLocaleDateString("es-ES", opts));
     return `<div class="day-group">
       <div class="day-head"><span>${label}</span><span>${net >= 0 ? "+" : "−"}${fmt(Math.abs(net))}</span></div>
       ${items.map(txRow).join("")}
@@ -377,19 +529,22 @@ function renderList() {
 }
 
 function renderStats() {
+  $("#catMonthLabel").textContent = capitalize(currentMonth.toLocaleDateString("es-ES", { month: "short", year: "numeric" }).replace(".", "").replace(" de ", " "));
   const expenses = monthTx().filter((t) => t.type === "expense");
   const byCat = {};
   expenses.forEach((t) => (byCat[t.category] = (byCat[t.category] || 0) + t.amount));
+  const limits = activeProfile().catBudgets || {};
+  // Las categorías con límite aparecen aunque aún no tengan gasto
+  Object.keys(limits).forEach((id) => { if (limits[id] > 0 && !(id in byCat)) byCat[id] = 0; });
   const entries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
   const total = entries.reduce((s, [, v]) => s + v, 0);
 
-  if (!entries.length) {
+  if (!total) {
     $("#donutWrap").innerHTML = "";
-    $("#catBars").innerHTML = `<p class="muted small center">Sin gastos este mes 🌿</p>`;
   } else {
     const r = 70, C = 2 * Math.PI * r;
     let offset = 0;
-    const arcs = entries.map(([, v], i) => {
+    const arcs = entries.filter(([, v]) => v > 0).map(([, v], i) => {
       const len = (v / total) * C;
       const seg = `<circle r="${r}" cx="90" cy="90" fill="none" stroke="${CHART_COLORS[i % CHART_COLORS.length]}"
         stroke-width="22" stroke-dasharray="${Math.max(len - 2, 0.1)} ${C}" stroke-dashoffset="${-offset}"
@@ -398,17 +553,28 @@ function renderStats() {
       return seg;
     }).join("");
     $("#donutWrap").innerHTML = `<svg viewBox="0 0 180 180">${arcs}
-      <text x="90" y="86" text-anchor="middle" font-size="11" fill="#A08D7C">Total</text>
+      <text x="90" y="86" text-anchor="middle" font-size="11" style="fill:var(--muted)">Total</text>
       <text x="90" y="104" text-anchor="middle" class="donut-center" font-size="16">${fmt(total)}</text></svg>`;
-    $("#catBars").innerHTML = entries.map(([id, v], i) => {
-      const c = findCat("expense", id);
-      const pct = (v / total) * 100;
-      return `<div class="cat-bar">
-        <div class="cat-bar-top"><span>${c.e} ${c.n}</span><span>${fmt(v)} · ${Math.round(pct)}%</span></div>
-        <div class="cat-bar-track"><div class="cat-bar-fill" style="width:${pct}%;background:${CHART_COLORS[i % CHART_COLORS.length]}"></div></div>
-      </div>`;
-    }).join("");
   }
+  $("#catBars").innerHTML = entries.length ? entries.map(([id, v], i) => {
+    const c = findCat("expense", id);
+    const limit = limits[id] > 0 ? limits[id] : 0;
+    const color = CHART_COLORS[i % CHART_COLORS.length];
+    if (limit) {
+      const pct = Math.min(100, (v / limit) * 100);
+      const cls = v > limit ? "over" : v >= limit * 0.8 ? "warn" : "";
+      return `<div class="cat-bar">
+        <div class="cat-bar-top"><span>${c.e} ${escapeHTML(c.n)}</span><span class="${v > limit ? "expense-ink" : ""}">${fmt(v)} de ${fmt(limit)}</span></div>
+        <div class="cat-bar-track"><div class="cat-bar-fill budget ${cls}" style="width:${pct}%"></div></div>
+        <p class="small muted">${v > limit ? `Te has pasado ${fmt(round2(v - limit))}` : `Quedan ${fmt(round2(limit - v))}`}</p>
+      </div>`;
+    }
+    const pct = total ? (v / total) * 100 : 0;
+    return `<div class="cat-bar">
+      <div class="cat-bar-top"><span>${c.e} ${escapeHTML(c.n)}</span><span>${fmt(v)} · ${Math.round(pct)}%</span></div>
+      <div class="cat-bar-track"><div class="cat-bar-fill" style="width:${pct}%;background:${color}"></div></div>
+    </div>`;
+  }).join("") : `<p class="muted small center">Sin gastos este mes 🌿</p>`;
 
   const months = [];
   for (let i = 5; i >= 0; i--) {
@@ -424,6 +590,64 @@ function renderStats() {
       </div>
       <span class="m-label">${m.d.toLocaleDateString("es-ES", { month: "short" }).replace(".", "")}</span>
     </div>`).join("");
+}
+
+/* ---------- Metas de ahorro ---------- */
+function monthsUntil(iso) {
+  const now = new Date(), d = parseISO(iso);
+  if (iso < todayISO()) return 0;
+  return Math.max(1, (d.getFullYear() - now.getFullYear()) * 12 + d.getMonth() - now.getMonth());
+}
+const goalMonthly = (g) => {
+  const left = round2(g.target - g.saved);
+  if (left <= 0 || !g.deadline) return 0;
+  const m = monthsUntil(g.deadline);
+  return m ? Math.ceil((left / m) * 100) / 100 : 0;
+};
+
+// Ahorro medio de los últimos 3 meses completos con movimientos
+function avgMonthlySaving() {
+  const vals = [];
+  for (let i = 1; i <= 3; i++) {
+    const d = new Date(new Date().getFullYear(), new Date().getMonth() - i, 1);
+    const t = totals(monthTx(d));
+    if (t.income || t.expense) vals.push(t.income - t.expense);
+  }
+  return vals.length ? round2(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+}
+
+function renderGoals() {
+  const goals = state.goals;
+  if (!goals.length) {
+    $("#goalsList").innerHTML = `<p class="small muted">Ponte una meta (vacaciones, un colchón para imprevistos, un portátil…) y te digo cuánto apartar cada mes.</p>`;
+    return;
+  }
+  let html = goals.map((g) => {
+    const pct = Math.min(100, (g.saved / g.target) * 100);
+    const left = round2(g.target - g.saved);
+    const monthly = goalMonthly(g);
+    let sub;
+    if (left <= 0) sub = "🎉 ¡Meta conseguida!";
+    else if (g.deadline && monthly) sub = `Faltan ${fmt(left)} · aparta <b>${fmt(monthly)}</b> al mes hasta ${parseISO(g.deadline).toLocaleDateString("es-ES", { month: "short", year: "numeric" }).replace(".", "")}`;
+    else if (g.deadline) sub = `La fecha ya pasó · faltan ${fmt(left)}`;
+    else sub = `Faltan ${fmt(left)}`;
+    return `<div class="goal">
+      <button class="goal-main" data-goal="${g.id}">
+        <span class="goal-head"><span>${g.e} <b>${escapeHTML(g.name)}</b></span><span class="small"><b>${fmt(g.saved)}</b> / ${fmt(g.target)}</span></span>
+        <span class="progress"><span class="progress-bar ${left <= 0 ? "done" : ""}" style="width:${pct}%"></span></span>
+        <span class="small muted">${sub}</span>
+      </button>
+      ${left > 0 ? `<button class="btn soft sm" data-goal-add="${g.id}">＋ Aportar</button>` : ""}
+    </div>`;
+  }).join("");
+  const need = round2(goals.reduce((s, g) => s + goalMonthly(g), 0));
+  const avg = avgMonthlySaving();
+  if (need > 0) {
+    html += `<p class="small note-box">Entre todas tus metas necesitas apartar <b>${fmt(need)}</b> al mes.${avg !== null
+      ? ` Tu ahorro medio de los últimos meses es <b class="${avg >= need ? "income-ink" : "expense-ink"}">${fmt(avg)}</b>${avg >= need ? " · ¡vas bien! 🌱" : " · tendrás que ajustar algo."}`
+      : ""}</p>`;
+  }
+  $("#goalsList").innerHTML = html;
 }
 
 /* ---------- Balance por meses y años ---------- */
@@ -519,6 +743,9 @@ function renderBalance() {
       <span class="right"><span class="small muted">${b >= 0 ? "ahorro" : "déficit"}</span><br><b class="${balClass(b)}">${signed(b)}</b></span>
     </button>`;
   }).join("") : `<p class="small muted">Sin movimientos todavía.</p>`;
+
+  renderGoals();
+  renderStats();
 }
 
 /* ---------- Tema claro / oscuro ---------- */
@@ -539,9 +766,45 @@ function renderSettings() {
   const n = calcNeeds(me.info);
   $("#myProfileSub").textContent = n && n.target
     ? `~${Math.round(n.target / 10) * 10} kcal · ${n.prot} g proteína al día`
-    : "Añade tus datos, horario y alimentación";
+    : "Añade tus datos y alimentación";
   applyTheme();
+
+  // Copia de seguridad
+  $("#backupStatus").textContent = backupText();
+  $("#backupStatus").classList.toggle("expense-ink", backupDue());
+  $("#backupEvery").value = String(state.backupEvery);
+
+  // Cuentas
+  $("#accountsManage").innerHTML = state.accounts.length
+    ? state.accounts.map((a) => {
+        const b = accountBalance(a);
+        return `<button class="mini-row" data-acc-edit="${a.id}">
+          <span class="mini-icon soft-icon">${a.e}</span>
+          <span class="grow"><b>${escapeHTML(a.n)}</b><br><span class="small muted">${profileTx().filter((t) => t.account === a.id).length} movimientos</span></span>
+          <b class="${b < 0 ? "expense-ink" : ""}">${fmt(b)}</b>
+        </button>`;
+      }).join("")
+    : `<button class="btn soft full" id="accPresetsBtn">✨ Crear Banco, Efectivo y Tarjeta</button>`;
+
+  // Categorías propias
+  const mine = state.categories;
+  $("#catsManage").innerHTML = mine.length
+    ? mine.map((c) => `<button class="mini-row" data-cat-edit="${c.id}">
+        <span class="mini-icon ${c.type}">${c.e}</span>
+        <span class="grow"><b>${escapeHTML(c.n)}</b><br><span class="small muted">${c.type === "income" ? "Ingreso" : "Gasto"}</span></span>
+        <span class="small muted">Editar</span>
+      </button>`).join("")
+    : `<p class="small muted">Aún no has creado ninguna.</p>`;
+
+  // Presupuestos
   $("#budgetInput").value = activeProfile().budget || "";
+  const limits = activeProfile().catBudgets || {};
+  const nLimits = Object.values(limits).filter((v) => v > 0).length;
+  $("#catBudgetCount").textContent = nLimits ? `(${nLimits} con límite)` : "";
+  $("#catBudgets").innerHTML = allCats("expense").map((c) => `
+    <label class="budget-row"><span>${c.e} ${escapeHTML(c.n)}</span>
+      <input class="input" type="number" inputmode="decimal" min="0" step="1" data-cat-budget="${c.id}" value="${limits[c.id] || ""}" placeholder="—" />
+    </label>`).join("");
   const rules = state.recurring.filter((r) => r.profileId === activeProfile().id);
   $("#recurringManage").innerHTML = rules.length
     ? rules.map((r) => {
@@ -583,13 +846,22 @@ function toast(msg) {
 function setTxType(type) {
   txType = type;
   $$(".type-seg .seg").forEach((s) => s.classList.toggle("active", s.dataset.type === type));
-  if (!CATEGORIES[type].some((c) => c.id === txCat)) txCat = CATEGORIES[type][0].id;
-  $("#catGrid").innerHTML = CATEGORIES[type].map((c) => `
+  const cats = allCats(type);
+  if (!cats.some((c) => c.id === txCat)) txCat = cats[0].id;
+  $("#catGrid").innerHTML = cats.map((c) => `
     <button type="button" class="cat ${c.id === txCat ? "active" : ""}" data-cat="${c.id}">
-      <span class="e">${c.e}</span>${c.n}
-    </button>`).join("");
+      <span class="e">${c.e}</span>${escapeHTML(c.n)}
+    </button>`).join("") +
+    `<button type="button" class="cat add-cat" data-new-cat><span class="e">＋</span>Nueva</button>`;
   $("#splitWrap").hidden = sheetMode !== "new" || type !== "expense";
   updateCalc();
+}
+
+function renderAccChips() {
+  $("#accWrap").hidden = !state.accounts.length;
+  $("#accChips").innerHTML = state.accounts.map((a) =>
+    `<button type="button" class="chip ${a.id === txAcc ? "active" : ""}" data-acc="${a.id}">${a.e} ${escapeHTML(a.n)}</button>`).join("") +
+    `<button type="button" class="chip ${!txAcc ? "active" : ""}" data-acc="">Sin cuenta</button>`;
 }
 
 function setRepeatUI(every, unit) {
@@ -623,6 +895,8 @@ function openTxSheet({ tx = null, rule = null, newRule = false } = {}) {
   $("#txDelete").hidden = !src;
   $("#txDelete").textContent = rule ? "Eliminar periódico" : "Eliminar";
   txCat = src ? src.category : null;
+  txAcc = src ? (findAccount(src.account) ? src.account : null) : (findAccount(state.lastAccount) ? state.lastAccount : state.accounts[0]?.id || null);
+  renderAccChips();
   $("#txAmount").value = src ? String(src.amount).replace(".", ",") : "";
   $("#txNote").value = src ? src.note || "" : "";
   const viewingNow = monthKey(currentMonth) === monthKey(new Date());
@@ -692,12 +966,10 @@ function renderEmojiGrid() {
 function calcNeeds(info) {
   const w = +info.weight, h = +info.height, a = +info.age;
   if (!w || !h) return null;
-  const imc = w / Math.pow(h / 100, 2);
-  const imcTxt = imc < 18.5 ? "bajo peso" : imc < 25 ? "saludable" : imc < 30 ? "sobrepeso" : "obesidad";
   // Proteína recomendada (g por kg de peso) según objetivo y actividad
   const act = +info.activity || 1.375;
   const protPerKg = info.goal === "lose" ? 1.6 : info.goal === "gain" ? 1.8 : act >= 1.55 ? 1.3 : 1.0;
-  const res = { imc, imcTxt, water: w * 0.035, prot: Math.round(w * protPerKg), protPerKg };
+  const res = { prot: Math.round(w * protPerKg), protPerKg };
   if (a && info.gender) {
     const bmr = 10 * w + 6.25 * h - 5 * a + (info.gender === "m" ? 5 : info.gender === "f" ? -161 : -78);
     const tdee = bmr * (+info.activity || 1.375);
@@ -709,25 +981,21 @@ function calcNeeds(info) {
 
 function needsText(n, info) {
   if (!n) return "";
-  let s = `IMC <b>${num.format(round2(n.imc))}</b> (${n.imcTxt}) · agua ~<b>${num.format(round2(n.water))} l</b>/día`;
-  s += `<br>🥚 Proteína: <b>~${n.prot} g</b>/día <span class="muted">(${num.format(n.protPerKg)} g por kg)</span>`;
+  let s = "";
   if (n.target) {
     const goal = info.goal === "lose" ? "para perder peso" : info.goal === "gain" ? "para ganar" : "para mantenerte";
-    s += `<br>Gastas unas <b>${Math.round(n.tdee / 10) * 10} kcal</b>/día · objetivo ${goal}: <b>~${Math.round(n.target / 10) * 10} kcal</b>`;
-  }
+    s += `🔥 Objetivo ${goal}: <b>~${Math.round(n.target / 10) * 10} kcal</b>/día <span class="muted">(gastas unas ${Math.round(n.tdee / 10) * 10})</span><br>`;
+  } else s += `<span class="muted">Añade género y edad para calcular tus calorías.</span><br>`;
+  s += `🥚 Proteína: <b>~${n.prot} g</b>/día <span class="muted">(${num.format(n.protPerKg)} g por kg)</span>`;
   return s + `<br><span class="muted">Estimación orientativa; no sustituye a un profesional.</span>`;
 }
 
 function readProfileForm() {
-  const workDays = [...$$("#pfWorkDays .chip.active")].map((c) => +c.dataset.day);
   const prefs = [...$$("#pfDietPrefs .chip.active")].map((c) => c.dataset.pref);
-  const mealTimes = {};
-  $$("#pfMealTimes input").forEach((i) => { if (i.value) mealTimes[i.dataset.slot] = i.value; });
   return {
     gender: $("#pfGender").value, age: $("#pfAge").value, height: $("#pfHeight").value, weight: $("#pfWeight").value,
     activity: $("#pfActivity").value, goal: $("#pfGoal").value,
-    wake: $("#pfWake").value, sleep: $("#pfSleep").value, workFrom: $("#pfWorkFrom").value, workTo: $("#pfWorkTo").value,
-    workDays, mealTimes, shopDay: +$("#pfShopDay").value, prefs, allergies: $("#pfAllergies").value.trim(),
+    shopDay: +$("#pfShopDay").value, prefs, allergies: $("#pfAllergies").value.trim(),
   };
 }
 
@@ -752,18 +1020,10 @@ function openProfileForm() {
   $("#pfWeight").value = info.weight || "";
   $("#pfActivity").value = info.activity || "1.375";
   $("#pfGoal").value = info.goal || "keep";
-  $("#pfWake").value = info.wake || "";
-  $("#pfSleep").value = info.sleep || "";
-  $("#pfWorkFrom").value = info.workFrom || "";
-  $("#pfWorkTo").value = info.workTo || "";
   $("#pfShopDay").value = info.shopDay ?? 5;
   $("#pfAllergies").value = info.allergies || "";
-  $("#pfWorkDays").innerHTML = DAYS.map((d, i) =>
-    `<button type="button" class="chip ${(info.workDays || []).includes(i) ? "active" : ""}" data-day="${i}">${d.slice(0, 3)}</button>`).join("");
   $("#pfDietPrefs").innerHTML = DIET_PREFS.map((d) =>
     `<button type="button" class="chip ${(info.prefs || []).includes(d.id) ? "active" : ""}" data-pref="${d.id}">${d.n}</button>`).join("");
-  $("#pfMealTimes").innerHTML = SLOTS.map((s) =>
-    `<label class="field"><span class="label">${s.e} ${s.n}</span><input class="input" type="time" data-slot="${s.id}" value="${(info.mealTimes || {})[s.id] || s.time}" /></label>`).join("");
   $("#profMore").open = !info.weight;
   updateProfileSummary();
   openSheet("#profEditBackdrop");
@@ -776,9 +1036,41 @@ document.addEventListener("click", (e) => {
   const go = el.closest("[data-goto]");
   if (go) { goto(go.dataset.goto); return; }
 
+  if (el.closest("[data-backup]")) { doBackup(); return; }
+  if (el.closest("#backupSnooze")) { state.backupSnooze = todayISO(); save(); renderHome(); toast("Te lo recuerdo en unos días"); return; }
+  if (el.closest("#clearFilters")) { clearFilters(); return; }
+  if (el.closest("#accPresetsBtn")) {
+    ACCOUNT_PRESETS.forEach((p) => state.accounts.push({ id: uid(), e: p.e, n: p.n, initial: 0 }));
+    save(); render();
+    toast("Cuentas creadas: edita cada una para poner su saldo");
+    return;
+  }
+
+  const newCat = el.closest("[data-new-cat]");
+  if (newCat) { openCatSheet({ type: txType, fromTx: true }); return; }
+  const catEdit = el.closest("[data-cat-edit]");
+  if (catEdit) { openCatSheet({ cat: state.categories.find((c) => c.id === catEdit.dataset.catEdit) }); return; }
+  const ctype = el.closest("[data-ctype]");
+  if (ctype) { setCatType(ctype.dataset.ctype); return; }
+  const pick = el.closest("[data-pick-emoji]");
+  if (pick) { $(pick.dataset.target).value = pick.dataset.pickEmoji; return; }
+
+  const accChip = el.closest("[data-acc]");
+  if (accChip) { txAcc = accChip.dataset.acc || null; renderAccChips(); return; }
+  const accEdit = el.closest("[data-acc-edit]");
+  if (accEdit) { openAccSheet(state.accounts.find((a) => a.id === accEdit.dataset.accEdit)); return; }
+  const accPreset = el.closest("[data-acc-preset]");
+  if (accPreset) { const p = ACCOUNT_PRESETS[+accPreset.dataset.accPreset]; $("#accEmoji").value = p.e; $("#accName").value = p.n; return; }
+
+  const goalAdd = el.closest("[data-goal-add]");
+  if (goalAdd) { addToGoal(state.goals.find((g) => g.id === goalAdd.dataset.goalAdd)); return; }
+  const goal = el.closest("[data-goal]");
+  if (goal) { openGoalSheet(state.goals.find((g) => g.id === goal.dataset.goal)); return; }
+
   const mRow = el.closest("[data-month-row]");
   if (mRow) {
     currentMonth = new Date(balanceYear, +mRow.dataset.monthRow, 1);
+    periodFilter = "month";
     render();
     goto("list");
     return;
@@ -828,7 +1120,7 @@ document.addEventListener("click", (e) => {
   const emo = el.closest("[data-emoji]");
   if (emo) { profEmoji = emo.dataset.emoji; renderEmojiGrid(); return; }
 
-  const chip = el.closest("#pfWorkDays .chip, #pfDietPrefs .chip");
+  const chip = el.closest("#pfDietPrefs .chip");
   if (chip) { chip.classList.toggle("active"); return; }
 
   // Cerrar hoja al pulsar fuera
@@ -838,6 +1130,7 @@ document.addEventListener("click", (e) => {
 $("#fab").addEventListener("click", () => openTxSheet());
 $("#newRecurringBtn").addEventListener("click", () => openTxSheet({ newRule: true }));
 $("#addRecurringBtn").addEventListener("click", () => openTxSheet({ newRule: true }));
+$("#addCatBtn").addEventListener("click", () => openCatSheet());
 $("#profileChip").addEventListener("click", () => openProfileForm());
 $("#myProfileRow").addEventListener("click", () => openProfileForm());
 $("#txCancel").addEventListener("click", () => closeSheet("#txBackdrop"));
@@ -886,7 +1179,8 @@ $("#txForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const value = round2(evalExpr($("#txAmount").value));
   if (!value || value <= 0) { toast("Pon una cantidad válida"); return; }
-  const base = { type: txType, category: txCat, note: $("#txNote").value.trim() };
+  const base = { type: txType, category: txCat, note: $("#txNote").value.trim(), account: txAcc || null };
+  if (txAcc) state.lastAccount = txAcc;
   const date = $("#txDate").value || todayISO();
   const repeat = sheetMode !== "edit" ? readRepeat() : null;
 
@@ -936,6 +1230,10 @@ $("#txForm").addEventListener("submit", (e) => {
   }
   save(); render();
   closeSheet("#txBackdrop");
+  if (txType === "expense" && sheetMode !== "rule") {
+    const warn = budgetWarning(txCat, date);
+    if (warn) setTimeout(() => toast(warn), 1600);
+  }
 });
 
 $("#txDelete").addEventListener("click", () => {
@@ -975,19 +1273,51 @@ $("#themeSeg").addEventListener("click", (e) => {
 });
 
 $("#saveBudget").addEventListener("click", () => {
-  activeProfile().budget = Math.max(0, parseFloat($("#budgetInput").value) || 0);
+  const p = activeProfile();
+  p.budget = Math.max(0, parseFloat($("#budgetInput").value) || 0);
+  p.catBudgets = {};
+  $$("[data-cat-budget]").forEach((i) => {
+    const v = Math.max(0, parseFloat(i.value) || 0);
+    if (v) p.catBudgets[i.dataset.catBudget] = v;
+  });
   save(); render();
-  toast("Presupuesto guardado 🧺");
+  toast("Presupuestos guardados 🧺");
 });
 
-$("#exportBtn").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+/* ---------- Copia de seguridad: compartir (Drive, iCloud, correo…) o descargar ---------- */
+async function doBackup() {
+  const json = JSON.stringify(state, null, 2);
+  const name = `cozy-cuentas-${todayISO()}.json`;
+  if (navigator.canShare && navigator.share) {
+    // Algunos móviles solo dejan compartir ciertos tipos: se prueba como JSON y como texto
+    for (const type of ["application/json", "text/plain"]) {
+      const file = new File([json], name, { type });
+      if (!navigator.canShare({ files: [file] })) continue;
+      try {
+        await navigator.share({ files: [file], title: "Copia de Cozy Cuentas" });
+        markBackup();
+        return;
+      } catch (e) {
+        if (e.name === "AbortError") return; // el usuario cerró el menú de compartir
+        break; // si falla por otra cosa, se descarga
+      }
+    }
+  }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `cozy-cuentas-${todayISO()}.json`;
+  a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  a.download = name;
   a.click();
-  URL.revokeObjectURL(a.href);
-});
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  markBackup();
+}
+function markBackup() {
+  state.lastBackup = todayISO();
+  delete state.backupSnooze;
+  save(); render();
+  toast("Copia guardada 🛟");
+}
+$("#exportBtn").addEventListener("click", doBackup);
+$("#backupEvery").addEventListener("change", (e) => { state.backupEvery = +e.target.value; save(); render(); });
 
 $("#importInput").addEventListener("change", async (e) => {
   const file = e.target.files[0];
@@ -995,12 +1325,12 @@ $("#importInput").addEventListener("change", async (e) => {
   try {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data.profiles) || !Array.isArray(data.tx) || !data.profiles.length) throw new Error("formato");
-    if (!confirm("Esto reemplazará los datos actuales. ¿Continuar?")) return;
+    if (!confirm("Se sustituirán los datos de este móvil por los de la copia. ¿Continuar?")) return;
     state = migrate(data);
     if (!state.profiles.some((p) => p.id === state.activeProfile)) state.activeProfile = state.profiles[0].id;
     generateRecurring();
     save(); render();
-    toast("Datos importados ✨");
+    toast("Copia restaurada ✨");
   } catch {
     toast("Archivo no válido");
   } finally {
@@ -1019,10 +1349,169 @@ $("#resetBtn").addEventListener("click", () => {
   toast("Todo limpio 🧹");
 });
 
+/* ---------- Filtros de movimientos ---------- */
+function clearFilters() {
+  searchTerm = ""; catFilter = ""; accFilter = ""; listFilter = "all"; periodFilter = "month";
+  $("#searchInput").value = "";
+  $$("#filterSeg .seg").forEach((x) => x.classList.toggle("active", x.dataset.filter === "all"));
+  renderList();
+}
+$("#periodFilter").addEventListener("change", (e) => { periodFilter = e.target.value; renderList(); });
+$("#catFilter").addEventListener("change", (e) => { catFilter = e.target.value; renderList(); });
+$("#accFilter").addEventListener("change", (e) => { accFilter = e.target.value; renderList(); });
+$("#catPrev").addEventListener("click", () => { currentMonth.setMonth(currentMonth.getMonth() - 1); render(); });
+$("#catNext").addEventListener("click", () => { currentMonth.setMonth(currentMonth.getMonth() + 1); render(); });
+
+/* ---------- Categorías propias ---------- */
+const emojiPicker = (list, target) => list.map((e) => `<button type="button" class="emoji-opt" data-pick-emoji="${e}" data-target="${target}">${e}</button>`).join("");
+function setCatType(t) {
+  catType = t;
+  $$("#catTypeSeg .seg").forEach((s) => s.classList.toggle("active", s.dataset.ctype === t));
+}
+function openCatSheet({ cat = null, type = "expense", fromTx = false } = {}) {
+  editingCatId = cat ? cat.id : null;
+  catFromTx = fromTx;
+  $("#catFormTitle").textContent = cat ? "Editar categoría" : "Nueva categoría";
+  $("#catEmoji").value = cat ? cat.e : "";
+  $("#catName").value = cat ? cat.n : "";
+  setCatType(cat ? cat.type : type);
+  $("#catTypeSeg").hidden = !!cat || fromTx; // el tipo no cambia una vez creada
+  $("#catEmojiGrid").innerHTML = emojiPicker(CAT_EMOJIS, "#catEmoji");
+  $("#catDelete").hidden = !cat;
+  openSheet("#catBackdrop");
+  setTimeout(() => $("#catName").focus(), 300);
+}
+$("#catCancel").addEventListener("click", () => closeSheet("#catBackdrop"));
+$("#catForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const n = $("#catName").value.trim();
+  if (!n) return;
+  const emoji = $("#catEmoji").value.trim() || "🏷️";
+  let cat = state.categories.find((c) => c.id === editingCatId);
+  if (cat) Object.assign(cat, { n, e: emoji });
+  else { cat = { id: "c-" + uid(), type: catType, n, e: emoji }; state.categories.push(cat); }
+  save(); render();
+  closeSheet("#catBackdrop");
+  if (catFromTx) { txCat = cat.id; setTxType(cat.type); }
+  toast(`${emoji} Categoría guardada`);
+});
+$("#catDelete").addEventListener("click", () => {
+  const cat = state.categories.find((c) => c.id === editingCatId);
+  if (!cat) return;
+  const used = state.tx.filter((t) => t.category === cat.id).length + state.recurring.filter((r) => r.category === cat.id).length;
+  if (!confirm(used ? `¿Eliminar "${cat.n}"? Sus ${used} movimientos pasarán a "Otros".` : `¿Eliminar "${cat.n}"?`)) return;
+  const other = cat.type === "income" ? "otros-i" : "otros-g";
+  state.tx.concat(state.recurring).forEach((t) => { if (t.category === cat.id) t.category = other; });
+  state.categories = state.categories.filter((c) => c.id !== cat.id);
+  delete activeProfile().catBudgets[cat.id];
+  if (catFilter === cat.id) catFilter = "";
+  save(); render();
+  closeSheet("#catBackdrop");
+  toast("Categoría eliminada");
+});
+
+/* ---------- Cuentas ---------- */
+function openAccSheet(a = null) {
+  editingAccId = a ? a.id : null;
+  $("#accFormTitle").textContent = a ? "Editar cuenta" : "Nueva cuenta";
+  $("#accPresets").hidden = !!a;
+  $("#accPresets").innerHTML = ACCOUNT_PRESETS.map((p, i) => `<button type="button" class="chip" data-acc-preset="${i}">${p.e} ${p.n}</button>`).join("");
+  $("#accEmoji").value = a ? a.e : "";
+  $("#accName").value = a ? a.n : "";
+  $("#accInitial").value = a && a.initial ? String(a.initial).replace(".", ",") : "";
+  $("#accDelete").hidden = !a;
+  openSheet("#accBackdrop");
+}
+$("#addAccountBtn").addEventListener("click", () => openAccSheet());
+$("#accCancel").addEventListener("click", () => closeSheet("#accBackdrop"));
+$("#accForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const n = $("#accName").value.trim();
+  if (!n) return;
+  const raw = $("#accInitial").value.trim();
+  const initial = raw ? round2(evalExpr(raw)) : 0;
+  if (isNaN(initial)) { toast("Saldo inicial no válido"); return; }
+  const data = { n, e: $("#accEmoji").value.trim() || "💳", initial };
+  const a = state.accounts.find((x) => x.id === editingAccId);
+  if (a) Object.assign(a, data); else state.accounts.push({ id: uid(), ...data });
+  save(); render();
+  closeSheet("#accBackdrop");
+  toast(`${data.e} Cuenta guardada`);
+});
+$("#accDelete").addEventListener("click", () => {
+  const a = state.accounts.find((x) => x.id === editingAccId);
+  if (!a || !confirm(`¿Eliminar la cuenta "${a.n}"? Sus movimientos se mantienen, pero quedarán sin cuenta.`)) return;
+  state.tx.concat(state.recurring).forEach((t) => { if (t.account === a.id) t.account = null; });
+  state.accounts = state.accounts.filter((x) => x.id !== a.id);
+  if (state.lastAccount === a.id) state.lastAccount = null;
+  save(); render();
+  closeSheet("#accBackdrop");
+  toast("Cuenta eliminada");
+});
+
+/* ---------- Metas de ahorro ---------- */
+function updateGoalHint() {
+  const target = evalExpr($("#goalTarget").value), saved = evalExpr($("#goalSaved").value || "0");
+  const dl = $("#goalDeadline").value;
+  const g = { target, saved: isNaN(saved) ? 0 : saved, deadline: dl };
+  const m = goalMonthly(g);
+  $("#goalHint").innerHTML = !isNaN(target) && target > 0 && m ? `Tendrás que apartar unos <b>${fmt(m)}</b> al mes.` : "";
+}
+function openGoalSheet(g = null) {
+  editingGoalId = g ? g.id : null;
+  $("#goalFormTitle").textContent = g ? "Editar meta" : "Nueva meta";
+  $("#goalEmoji").value = g ? g.e : "";
+  $("#goalName").value = g ? g.name : "";
+  $("#goalTarget").value = g ? String(g.target).replace(".", ",") : "";
+  $("#goalSaved").value = g && g.saved ? String(g.saved).replace(".", ",") : "";
+  $("#goalDeadline").value = g ? g.deadline || "" : "";
+  $("#goalEmojiGrid").innerHTML = emojiPicker(GOAL_EMOJIS, "#goalEmoji");
+  $("#goalDelete").hidden = !g;
+  updateGoalHint();
+  openSheet("#goalBackdrop");
+}
+function addToGoal(g) {
+  const raw = prompt(`¿Cuánto añades a "${g.name}"? (pon un número negativo para sacar dinero)`, "");
+  if (raw === null || !raw.trim()) return;
+  const v = round2(evalExpr(raw));
+  if (isNaN(v) || !v) { toast("Cantidad no válida"); return; }
+  g.saved = Math.max(0, round2(g.saved + v));
+  (g.history ||= []).push({ date: todayISO(), amount: v });
+  save(); render();
+  toast(g.saved >= g.target ? `🎉 ¡Has conseguido "${g.name}"!` : `${g.e} ${v > 0 ? "+" : "−"}${fmt(Math.abs(v))} · llevas ${fmt(g.saved)}`);
+}
+$("#addGoalBtn").addEventListener("click", () => openGoalSheet());
+$("#goalCancel").addEventListener("click", () => closeSheet("#goalBackdrop"));
+["#goalTarget", "#goalSaved", "#goalDeadline"].forEach((s) => $(s).addEventListener("input", updateGoalHint));
+$("#goalForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("#goalName").value.trim();
+  const target = round2(evalExpr($("#goalTarget").value));
+  const saved = round2(evalExpr($("#goalSaved").value || "0"));
+  if (!name) return;
+  if (isNaN(target) || target <= 0) { toast("Pon cuánto quieres ahorrar"); return; }
+  const data = { name, target, saved: isNaN(saved) ? 0 : Math.max(0, saved), deadline: $("#goalDeadline").value || null, e: $("#goalEmoji").value.trim() || "🎯" };
+  const g = state.goals.find((x) => x.id === editingGoalId);
+  if (g) Object.assign(g, data); else state.goals.push({ id: uid(), createdAt: todayISO(), history: [], ...data });
+  save(); render();
+  closeSheet("#goalBackdrop");
+  toast(`${data.e} Meta guardada`);
+});
+$("#goalDelete").addEventListener("click", () => {
+  const g = state.goals.find((x) => x.id === editingGoalId);
+  if (!g || !confirm(`¿Eliminar la meta "${g.name}"?`)) return;
+  state.goals = state.goals.filter((x) => x.id !== g.id);
+  save(); render();
+  closeSheet("#goalBackdrop");
+  toast("Meta eliminada");
+});
+
 /* ---------- Arranque (tras cargar también food.js) ---------- */
 document.addEventListener("DOMContentLoaded", () => {
   const n = generateRecurring();
   render();
+  // Pide al navegador que no borre los datos por falta de espacio
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if (n) toast(`🔁 ${n} movimiento${n > 1 ? "s" : ""} periódico${n > 1 ? "s" : ""} apuntado${n > 1 ? "s" : ""}`);
 });
 // Instalable en el móvil y usable sin conexión (solo en https o localhost)
